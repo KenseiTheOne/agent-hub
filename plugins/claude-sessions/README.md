@@ -66,6 +66,18 @@ sessionCwd=… surfaceId=… workspaceId=…` (a `sessionCwd` inside the home fo
 `event=waiting:<sessionId>`. **Authenticity is checked by the core** (signature `requirements.claudeCode`); a session
 that fails gets the label "not Claude Code" and does not enter the registry.
 
+**Go to tab (0.5.5).** A session with a tab in the cmux file gets `cmux.focus <surfaceId>`, as before. A terminal session
+the file does not list gets `session.focus <sessionId>`: cmux drops an entry it has not updated for 7 days (only a real
+prompt updates one), so a session left idle for a week is still open in its tab, and a session may run in tmux, iTerm2
+or Terminal.app. The plugin does not look for the tab itself — the hub's terminal layer does, by the session id, and
+answers `facts:no-terminal` when it knows none. Such a session no longer carries the "not in a cmux tab" mark; the mark
+stays on sessions without a terminal tab, which get no button: background runs (`claude -p`, the SDK) and sessions whose
+`entrypoint` in `~/.claude/sessions/<pid>.json` is known and is not `cli` (an editor's or a desktop app's own panel).
+The plugin cannot tell more than that: a `cli` session in a terminal the hub has no adapter for (Ghostty, an editor's
+built-in terminal, `ssh`) looks the same to it as a cmux session with an expired entry — it gets the button too, and
+the button answers `facts:no-terminal`. Which terminal a process runs in is the core's knowledge (the process's
+ancestors); the plugin does not repeat that search.
+
 **Broken source** (`agents` is not an array, a record without pid/sessionId/status, an unknown `status`, a session
 file without pid/sessionId, cmux without `sessions`) → `status=unknown` + `event=source-broken`. The reason depends on
 the failure: claude not found in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` (the plugin PATH is the

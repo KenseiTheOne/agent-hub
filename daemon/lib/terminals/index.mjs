@@ -19,7 +19,8 @@
 //                                              tty) leaves the field out;
 //   idle(target)                             → the session is free according to the terminal — a hint when the registry has no
 //                                              Claude Code status of its own;
-//   running?(target)                         → a turn is running according to the terminal (no such method: the registry status);
+//   running?(target)                         → a turn is running according to the terminal (no such method, or it answers
+//                                              null — the terminal cannot tell for this tab: the registry status);
 //   available?(facts)                        → { ok } | { error }: whether operations can run right now (cmux: bridge-offline);
 //   installed?({exists})                     → the terminal is on this Mac (Settings → Terminal, picking where to launch);
 //   findTab?({surfaceId, workspaceId}, facts) → { target } | { error } | null — a tab by its id (terminal.focus);
@@ -35,7 +36,12 @@
 //   read-screen     readScreen(target, facts, {sessionId, lines})     → { ok, error?, promptFound, promptEmpty, busy } — flags only;
 //   send-text       sendText(target, text, facts, {sessionId})        → { ok, error? } — only into a field without a draft, with no turn running
 //                                                                        (the adapter checks before typing and before Enter);
-//   send-esc        sendKey(target, "escape", facts, {sessionId})     → { ok, error? };
+//   send-esc        sendKey(target, "escape", facts, {sessionId, guard}) → { ok, error? }; guard — async () → null | a refusal
+//                                                                        code: the caller's own checks (a turn is running, the
+//                                                                        process is in the foreground). An adapter that waits
+//                                                                        for something before pressing (a lookup through
+//                                                                        another process) calls it right before the key and
+//                                                                        answers { ok: false, error: <code> } on a refusal;
 //   launch          launch({cwd, name, sessionId, promptFile}, facts) → { ok, error?, workspaceId? }; registered?(sessionId, facts,
 //                                                                        {workspaceId}) — the launched session has appeared (default:
 //                                                                        it is in the core registry).
@@ -83,8 +89,9 @@ async function scanBuiltin(dir) {
   return sortAdapters(out);
 }
 
-// Order matters only for a session two adapters could claim: cmux knows its tabs from its own file (order 10); the others go
-// by the nearest terminal among the process's ancestors, so at most one of them matches.
+// Order matters only for a session two adapters could claim: cmux knows its tabs from its own file (order 10); the others
+// (and cmux for a session that file does not list) go by the nearest terminal among the process's ancestors, so at most one
+// of them matches.
 export const ADAPTERS = Object.freeze(await scanBuiltin(dirname(fileURLToPath(import.meta.url))));
 
 // The adapter list of a core: built-in plus approved extension adapters (the core provides the "terminal.adapters" fact);

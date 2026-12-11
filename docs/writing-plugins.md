@@ -1135,7 +1135,7 @@ if (s.body?.ready) await hubPost("/terminal/send-text", { sessionId, text: "/eff
 printable ASCII without `\`, 1…200 characters, no leading or trailing spaces; the hub presses Enter itself after
 checking that the field holds exactly that line. Calls come from a run, a streamable process or a running action (a
 human click — the action timeout, 30 s by default; typing may take up to ~20 s, so prefer an action or streamable over a 5 s standard run).
-Rate limits: 60 requests and 12 sends per minute per plugin, 4 sends per minute per tab. Do not call anything with
+Rate limits: 60 requests and 12 sends per minute per plugin, 4 sends per minute per tab (counted per session process: a new session id after `/clear` does not start it over). Do not call anything with
 `AGENTHUB_PAUSED=1`.
 
 What to do with refusals: `prompt-not-empty` — the human has a draft (the hub typed, saw the draft and erased its own characters): show "clear

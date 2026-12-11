@@ -3,7 +3,7 @@
 //
 // <agenthub.title>Claude Code Сессии</agenthub.title>
 // <agenthub.title lang="en">Claude Code Sessions</agenthub.title>
-// <agenthub.version>0.5.4</agenthub.version>
+// <agenthub.version>0.5.5</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
 // <agenthub.desc>Сессии Claude Code по вкладкам cmux: кто работает, кто ждёт вас, кто оборвался</agenthub.desc>
@@ -26,7 +26,7 @@
 // <agenthub.fsRead>~/.cmuxterm/claude-hook-sessions.json — sessionId → surfaceId, workspaceId, agentLifecycle, pidStartSeconds; поля с текстом (lastBody, lastSubtitle, transcriptPath, launchCommand) не используются</agenthub.fsRead>
 // <agenthub.fsRead>~/.claude/projects/*/<sessionId>.jsonl — только модель и effort последнего хода, команды /model и /effort после него и метки ultracode: хвост файла до 512 КБ (до 2 МБ, если в нём нет хода или метки ultracode) или дописанная с прошлого опроса часть до 2 МБ, поля type, model, requestedModel, effort, perTurnEffort, output_config.effort, attachment.type, timestamp и строка вывода локальной команды «Set model to …» / «Set effort level to …»; текст переписки не берётся и не пишется</agenthub.fsRead>
 // <agenthub.fsRead lang="en">~/.claude/projects/*/<sessionId>.jsonl — only the last turn's model and effort, the /model and /effort commands after it and ultracode markers: the file's last 512 KB (up to 2 MB if it holds no turn or no ultracode marker) or the part appended since the last poll, up to 2 MB; fields type, model, requestedModel, effort, perTurnEffort, output_config.effort, attachment.type, timestamp and the local command output line "Set model to …" / "Set effort level to …"; no conversation text is taken or written</agenthub.fsRead>
-// <agenthub.effects>cmux.focus,session.interrupt,session.stop</agenthub.effects>
+// <agenthub.effects>cmux.focus,session.focus,session.interrupt,session.stop</agenthub.effects>
 // <agenthub.contract>3</agenthub.contract>
 // <agenthub.icon symbol="terminal" color="#FF9F0A"></agenthub.icon>
 // <agenthub.push key="died" kind="plugin" was="runs">Сессия оборвалась посреди работы</agenthub.push>
@@ -874,6 +874,13 @@ export function homeShort(cwd, home = homedir()) {
 
 // A background Claude Code run: kind isn't interactive or entrypoint is sdk-* (claude -p registers as interactive)
 export const isSdk = (entrypoint) => typeof entrypoint === "string" && /^sdk/.test(entrypoint);
+// A session a human drives (not claude -p, not the SDK): it can be interrupted and stopped from here.
+const inTerminal = (s) => (!s.kind || s.kind === "interactive") && !isSdk(s.entrypoint);
+// Such a session started from a terminal: entrypoint "cli", or unknown (no session file of its own). Another entrypoint
+// (an editor's or a desktop app's own panel) has no terminal tab. That is all the plugin can tell: which terminal a "cli"
+// session runs in — cmux with an expired entry, tmux, a terminal the hub has no adapter for, ssh — only the hub's core
+// knows (the process's ancestors), and the plugin doesn't repeat that search.
+const mayHaveTab = (s) => inTerminal(s) && (!s.entrypoint || s.entrypoint === "cli");
 
 // Session name — like the cmux tab: -n (name in claude agents; the hub sets it on the tab at launch) → folder → id.
 const label = (s, lang = "ru") => clean(s.name || (s.cwd ? basename(s.cwd) : "") || T[lang].unnamed(s.sessionId.slice(0, 8)), 50);
@@ -917,7 +924,10 @@ function sessionLine(s, nowMs, lang = "ru") {
   const tags = [];
   if (s.kind && s.kind !== "interactive") tags.push(L.tagBackground(s.kind === "sdk-cli" ? "claude -p" : clean(s.kind, 20)));
   else if (isSdk(s.entrypoint)) tags.push(L.tagBackground(s.entrypoint === "sdk-cli" ? "claude -p" : clean(s.entrypoint, 20)));
-  if (!s.surfaceId) tags.push(L.tagNoTab);
+  // "Not in a cmux tab" — for a session that has no terminal tab (a background run, an editor's panel). A terminal session
+  // the cmux file doesn't list may still sit in a cmux tab (cmux drops an entry it hasn't updated for 7 days) or in another
+  // terminal: the hub's core finds that tab itself.
+  if (!s.surfaceId && !mayHaveTab(s)) tags.push(L.tagNoTab);
   return `${text}${tags.length ? ` (${tags.join(", ")})` : ""} | ${p.join(" ")}`;
 }
 
@@ -995,9 +1005,14 @@ export function render({ sessions, died, problems, agentsOk, hintsCount = 0, bin
     if (UUID_RE.test(s.sessionId)) {
       if (s.surfaceId && UUID_RE.test(s.surfaceId)) {
         out.push(`--${L.focus} | effect="cmux.focus ${s.surfaceId}${s.workspaceId && UUID_RE.test(s.workspaceId) ? ` workspaceId=${s.workspaceId}` : ""}" sfimage=arrow.up.forward.app`);
+      } else if (mayHaveTab(s)) {
+        // No tab in the cmux file (the entry expired, or the session runs in another terminal): the plugin doesn't look for
+        // the tab itself — the core's terminal layer finds it by the session id, or refuses when it knows none (a terminal
+        // without an adapter: the button then answers facts:no-terminal).
+        out.push(`--${L.focus} | effect="session.focus ${s.sessionId}" sfimage=arrow.up.forward.app`);
       }
       // Non-interactive ones (claude -p, SDK) aren't interrupted or stopped from here: their runner has its own graceful stop.
-      if ((!s.kind || s.kind === "interactive") && !isSdk(s.entrypoint)) {
+      if (inTerminal(s)) {
         if (s.status === "busy") out.push(`--${L.interrupt} | effect="session.interrupt ${s.sessionId}" sfimage=escape`);
         out.push(`--${L.stop} | effect="session.stop ${s.sessionId}" sfimage=stop.circle`);
       }

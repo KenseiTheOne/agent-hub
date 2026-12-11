@@ -32,6 +32,8 @@ function fakeSys(procs) {
     fileId: (p) => `${p}|${JSON.stringify(procs)}`,
     myUid: () => 501,
     readJson: (p) => JSON.parse(readFileSync(p, "utf8")),
+    // session.interrupt presses Esc only for a process that is not stopped and is in the foreground of its tab
+    procState: (pid) => (procs[pid] ? { stopped: procs[pid].stopped === true, foreground: procs[pid].fg !== false } : null),
   };
 }
 

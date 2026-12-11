@@ -4,7 +4,57 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
-## Unreleased
+## 0.1.18 — 2026-12-11
+
+### Added
+
+- **Search in the plugin manager.** A search field above "Installed" and "Catalog" filters plugins by title, id and
+  description: every word of the query must be found, case and diacritics are ignored, Esc or the cross clears it.
+
+### Changed
+
+- **The plugin manager lists plugins in a fixed order:** built-in first, then official, own, community and local, and
+  alphabetically by title inside each group (as Finder sorts: "Agent 9" before "Agent 10"). The sidebar keeps the order
+  you arranged by hand.
+
+### Fixed
+
+- **A cmux session left idle for a week is reachable again.** cmux drops an entry of
+  `~/.cmuxterm/claude-hook-sessions.json` it has not updated for 7 days, and only a real prompt updates one — a slash
+  command does not. The hub knew a cmux tab only from that file, so for such a session "Go to tab", Esc and a plugin's
+  typing (`/effort`, `/model`) answered `no-tab` although the tab was open. The cmux adapter now falls back to the
+  process, the way the tmux adapter does: when the file has no entry and cmux is the nearest terminal among the
+  ancestors of the Claude Code process (a tmux server or an `ssh` session started in a cmux tab is not taken, nor is a
+  background `claude -p` run, which shares the device of the tab it was started in), the
+  bridge finds the tab by the process's terminal device — a new read-only bridge operation `find-surface`
+  (`cmux tree`), which returns only the tab's and the workspace's ids. No tab with that device is `no-tab`, two or more
+  is `tab-ambiguous` and nothing is typed; an answer that is not the tree the bridge knows (another cmux version) is
+  `cmux-bad-output`, not a quiet "no tab". The lookup and the operation share one time window with a hard deadline the
+  bridge keeps (nothing is pressed once the hub has answered "timed out"), and keys go only to a process whose start
+  time is known and unchanged. An entry that exists is used as before. The bridge needs the new
+  code: an installed hub restarts it by itself after the update (a bridge started without the wrapper prints the
+  command to start); in a working copy that was updated under a running bridge these sessions answer `bridge-outdated`
+  until the bridge is restarted, while the ones the file lists keep working ([`bridge/README.md`](bridge/README.md)).
+- **Esc from the hub for such a session.** cmux has no word about turns for a session its file does not list, so
+  `session.interrupt` goes by the session's status in the hub's registry, as for tmux, and checks it again after the
+  tab is found, right before the key. A terminal adapter's `running()` may answer `null` for "cannot tell" (it used to
+  mean "not running"), and `sendKey` gets the caller's checks as `guard`.
+- **Esc only for a session in the foreground of its tab.** `session.interrupt` — in any terminal — no longer presses Esc
+  when the session's process is stopped (Ctrl+Z) or in the background: the key would go to whatever runs in the tab
+  now. The answer is `not-foreground` (`process-unknown` when the state cannot be read).
+- **Claude Code Sessions 0.5.5.** A terminal session the cmux file does not list gets "Go to tab" through
+  `session.focus <sessionId>` (the hub finds the tab) and no longer carries the "not in a cmux tab" mark; the mark stays
+  on background runs and on sessions whose own file says they were not started from a terminal.
+- **The app explains terminal failures.** "Go to tab" and Esc that fail in the terminal used to get the generic "the hub
+  checked the request and refused". The app now has texts for an outdated bridge (with the advice to restart it), a
+  bridge or cmux that did not answer, a terminal shown in more than one tab, an unfamiliar cmux answer, a session that
+  is not in the foreground, and for `terminal:no-tab` / `terminal:tab-ambiguous`; such a text now wins over a bare
+  "exit code N" when the terminal's failure carries both.
+- **The per-tab typing rate is counted per session process**, so it does not start over when the terminal names the same
+  tab differently or the session gets a new id in the same tab (`/clear`, `/resume`)
+  (`services.terminal.sendPerTabPerMin`).
+- **`scripts/app-test.sh` runs with Command Line Tools 26 (Swift 6.3)**, which do not pass the Testing framework's
+  search and runtime paths themselves.
 
 ## 0.1.17 — 2026-11-26
 

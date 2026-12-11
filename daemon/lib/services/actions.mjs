@@ -21,11 +21,16 @@ export const name = "actions";
 
 // read-screen and send-text (contract 3) are for the terminal layer (lib/terminals/cmux.mjs): /terminal/* routes of trusted
 // plugins. For read-screen the bridge returns only input-field indicators; the screen text never reaches the daemon.
-export const BRIDGE_OPS = ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text"];
+// find-surface is for the same adapter: the tab of a session cmux's own file no longer lists is found by the terminal device
+// of its process; the bridge answers with the tab's and the workspace's ids only.
+export const BRIDGE_OPS = ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text", "find-surface"];
 
 const channels = new Set();
 // Margin before the daemon's wait ends after which the bridge no longer presses Enter for send-text: one cmux call (10 s) plus a second.
 const ENTER_MARGIN_MS = 11_000;
+// For a call with a hard deadline: how long before the daemon's wait ends the bridge must be done with cmux (time for its
+// answer to arrive), no more than a tenth of the wait.
+const DEADLINE_MARGIN_MS = 1_000;
 
 export class BridgeChannel {
   constructor(ctx, opts = {}) {
@@ -150,8 +155,13 @@ export class BridgeChannel {
     return { status: 200, body: { op } };
   }
 
-  // An operation for the bridge → Promise<{ok, code?, error?, workspaceId?}>. Never throws.
-  call(op, { pickupMs = this.pickupMs, resultMs = this.resultMs } = {}) {
+  // An operation for the bridge → Promise<{ok, code?, error?, workspaceId?, surfaceId?}>. Never throws.
+  // deadline: true — the operation carries the moment the daemon stops waiting for it (a little earlier): the bridge starts
+  // no cmux command after it and cuts a running one at it, so no key is pressed once the caller was told "timed out".
+  // For calls with a shortened wait (the second call of an operation that shares one window): there the usual margins —
+  // one full cmux call fits before the wait ends — no longer hold. A bridge that does not know the field refuses the
+  // operation, so it is sent only by callers that already need the current bridge.
+  call(op, { pickupMs = this.pickupMs, resultMs = this.resultMs, deadline = false } = {}) {
     if (this.closed || !this.online()) {
       this.ctx.journal.write({ type: "bridge-op", op: op?.op, ok: false, error: "bridge-offline" });
       return Promise.resolve({ ok: false, error: "bridge-offline" });
@@ -163,6 +173,7 @@ export class BridgeChannel {
     }
     const id = randomBytes(8).toString("hex");
     const full = { ...op, id, expiresAt: Date.now() + pickupMs };
+    if (deadline) full.deadline = Date.now() + pickupMs + resultMs - Math.min(DEADLINE_MARGIN_MS, Math.floor((pickupMs + resultMs) / 10));
     // send-text: Enter no later than enterBy, so the line isn't sent after the daemon told the plugin "not sent"
     // (the margin is the time of one cmux call, no more than half of the wait)
     if (op.op === "send-text") full.enterBy = Date.now() + pickupMs + resultMs - Math.min(ENTER_MARGIN_MS, Math.floor((pickupMs + resultMs) / 2));
@@ -179,7 +190,7 @@ export class BridgeChannel {
           type: "bridge-op",
           op: full.op,
           opId: id,
-          surfaceId: full.surfaceId,
+          surfaceId: full.surfaceId ?? res.surfaceId,
           workspaceId: full.workspaceId || res.workspaceId,
           sessionId: full.sessionId,
           bridgePid: this.active?.pid ?? null,
@@ -230,6 +241,8 @@ export class BridgeChannel {
     const res = { ok: b.ok === true, code: Number.isInteger(b.code) ? b.code : null };
     if (typeof b.error === "string") res.error = b.error.slice(0, 64);
     if (typeof b.workspaceId === "string" && (UUID_RE.test(b.workspaceId) || /^workspace:\d{1,6}$/.test(b.workspaceId))) res.workspaceId = b.workspaceId;
+    // the tab found by its terminal device (find-surface) — a UUID only
+    if (p.op.op === "find-surface" && typeof b.surfaceId === "string" && UUID_RE.test(b.surfaceId)) res.surfaceId = b.surfaceId;
     // input-field indicators (read-screen, send-text) — booleans only; promptEmpty without a field — null
     if (p.op.op === "read-screen" || p.op.op === "send-text") {
       for (const k of ["promptFound", "busy"]) if (typeof b[k] === "boolean") res[k] = b[k];

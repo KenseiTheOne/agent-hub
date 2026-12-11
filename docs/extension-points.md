@@ -317,16 +317,37 @@ shell draws from what `/state` says.
 
 | Adapter | Where the session is | focus | read-screen | send-text | send-esc | launch | How |
 |---|---|---|---|---|---|---|---|
-| `cmux` | `~/.cmuxterm/claude-hook-sessions.json` (cmux hooks), same pid and start time | yes | yes | yes | yes | yes | the cmux bridge (`bridge/`) — the adapter's internal detail; without it every operation answers `bridge-offline` |
+| `cmux` | `~/.cmuxterm/claude-hook-sessions.json` (cmux hooks), same pid and start time; a session that file does not list — cmux is the nearest terminal among the process's ancestors, the tab by the process's tty (below) | yes | yes | yes | yes | yes | the cmux bridge (`bridge/`) — the adapter's internal detail; without it every operation answers `bridge-offline` |
 | `tmux` | a tmux server is the nearest terminal among the process's ancestors; the pane by `pane_tty` | yes | yes | yes | yes | yes | a known tmux binary (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `/usr/bin`) that is the server's executable, as is or after resolving links — a server running any other binary is not reached (`-L`/`-S` from its argv): `select-window`/`select-pane`/`switch-client` (+ the window of the client's terminal), `capture-pane`, `send-keys -l` with the same field checks as the bridge, `send-keys Escape`, `new-window -d` |
 | `iterm2` | iTerm2 (or its `iTermServer`) is the nearest ancestor; the tab by `tty of session` | yes | — | — | — | yes | `/usr/bin/osascript`, values only in `argv` |
 | `terminal-app` | Terminal.app is the nearest ancestor; the tab by `tty of tab` | yes | — | — | — | yes | `/usr/bin/osascript` (`do script` for a new window) |
 
+**A cmux session the cmux file does not list.** cmux drops an entry of `claude-hook-sessions.json` it has not updated for
+7 days, and only a real prompt updates one (a slash command does not): a session left idle for a week is still open in
+its tab, but the file no longer knows it. The cmux adapter then finds the tab the way tmux finds a pane. `locate` (cheap,
+runs for every `/state`) reads only the process table: the nearest terminal among the ancestors of the Claude Code
+process must be cmux itself — a tmux server or an `ssh` session started in a cmux tab is not cmux's — and the process
+must be a session a human runs in the tab (the core's check, the `claudeProcess` fact: a controlling terminal, argv
+without `-p`/`--print`; a background run inherits the terminal device of whoever started it, and that tab shows another
+session; without the fact, or when it fails, there is no binding). The target is
+`{tab: "pid:<pid>"}` without `bound`, as for every adapter that derives the tab from the live process. Which tab it is,
+the bridge says when an operation runs: `find-surface` with the process's tty (`cmux tree`; only the tab's and the
+workspace's ids come back, [`bridge/README.md`](../bridge/README.md)). No tab holds that tty — `no-tab`; two or more do —
+`tab-ambiguous`, nothing is typed; an answer that is not the tree the bridge knows — `cmux-bad-output`; a bridge whose
+running code is from before this operation — `bridge-outdated`. The lookup and the operation share **one** time window
+(the bridge channel's pickup + result of a single call, 20 s by default), so the whole operation ends when a single call
+would, and both calls carry a hard deadline: the bridge presses nothing once the daemon has stopped waiting. Keys (a line, Esc) go only when the process start time is known in the registry and in the process table and is
+the same after the lookup (`binding-unknown` otherwise; a different one — `no-tab`); switching to the tab and reading its
+flags need only a live process that is not known to be another one. cmux has no word about turns
+for such a session, so `session.interrupt` goes by the registry status — and asks its checks again after the lookup, right
+before Esc (`guard` below) — and `idle` gives no hint. An entry that exists is
+used as before, with all its refusals (`pid-mismatch`, `binding-unknown`). The process environment is never read.
+
 Non-Claude agent sessions (`/state.externalSessions`, `agentSession=<id> pid=<pid>`) are located the same way, by pid: tmux,
-iTerm2 and Terminal.app find their tab from the process ancestors and tty, so `session.focus` works there. **cmux cannot focus
-them**: the cmux adapter knows a tab only from `~/.cmuxterm/claude-hook-sessions.json`, which cmux's Claude Code hooks write,
-and the bridge has no "surface by pid/tty" operation — such a session in cmux has no tab (`terminal: null`, not focusable).
-Adding it needs a new allowlisted bridge operation (`bridge/`), not a core change.
+iTerm2 and Terminal.app find their tab from the process ancestors and tty, so `session.focus` works there. **cmux does not
+focus them**: the cmux adapter takes a tab from `~/.cmuxterm/claude-hook-sessions.json`, which cmux's Claude Code hooks
+write, and uses the lookup by tty only for Claude Code sessions — such a session in cmux has no tab (`terminal: null`, not
+focusable). The bridge operation for it exists (`find-surface`); taking these sessions is a change in the cmux adapter alone.
 
 iTerm2 and Terminal.app declare no screen, typing or Esc: their AppleScript cannot check the Claude Code input field
 before and after typing (Terminal.app can type only through `do script`, always with Enter, or keystrokes into whatever
@@ -351,14 +372,20 @@ export function locate(session, facts) {}    // → {target: {terminal, tab, bou
                                              //   bound: false — the tab was found in a stored record that cannot be confirmed to belong to
                                              //   this very process (no start time to match): it is shown and can be focused, never typed into
 export function idle(target) {}              // the session is free according to the terminal (a hint)
-export function running(target) {}           // optional: a turn is running (session.interrupt); none — the registry status
+export function running(target) {}           // optional: a turn is running (session.interrupt) → true | false, or null — the terminal
+                                             //   cannot tell for this tab: the registry status decides, as when there is no such
+                                             //   function (it used to mean "not running", like any falsy answer: an extension
+                                             //   adapter that means "not running" answers false)
 export function available(facts) {}          // optional: {ok} | {error} — can run right now (cmux: bridge-offline)
 export function installed({ exists }) {}     // optional: on this Mac (Settings → Terminal, picking where to launch)
 export function findTab({ surfaceId, workspaceId }, facts) {} // optional: a tab by its id (terminal.focus)
 export async function focus(target, facts) {}                       // focus
 export async function readScreen(target, facts, { lines }) {}       // read-screen → {ok, promptFound, promptEmpty, busy}
 export async function sendText(target, text, facts) {}              // send-text: only into a field without a draft, no turn running
-export async function sendKey(target, "escape", facts) {}           // send-esc
+export async function sendKey(target, "escape", facts, { sessionId, guard }) {} // send-esc; guard — async () → null | a refusal code:
+                                             //   the caller's checks (a turn is running, the process is in the foreground of its tab).
+                                             //   An adapter that waits for something before the key calls it right before pressing and
+                                             //   answers {ok: false, error: <code>} on a refusal
 export async function launch({ cwd, name, sessionId, promptFile }, facts) {} // launch: runs bridge/launch.sh in a new tab
 export function registered(sessionId, facts, { workspaceId }) {}   // optional: the launched session appeared (default: the registry)
 export const order = 20;                     // optional, built-in adapters only: the place in the list (lower first, default 100; cmux 10, tmux 20, iterm2 30, terminal-app 40)
@@ -664,16 +691,18 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   question about exactly this command ("Switch model?": `1. Yes, … <argument>` / `2. No…`) gets its "Yes" (Enter
   not after the deadline: the daemon waits for the answer ~20 s, and after the deadline Enter is not
   pressed — `504 terminal:deadline`). Rates are in `services.terminal` (`requestsPerMin` 60 per plugin, `sendPerMin` 12
-  per plugin, `sendPerTabPerMin` 4 per tab; every attempt that reaches the terminal counts).
+  per plugin, `sendPerTabPerMin` 4 per tab — counted per session process (pid and start time), which sits in one tab
+  whatever its session id becomes after `/clear` or `/resume`; every attempt that reaches the terminal counts).
 
   The terminal: cmux (through its bridge) and tmux (through its CLI) support both routes; a session in iTerm2 or
   Terminal.app gets `409 terminal:unsupported {terminal, capability}` — do not retry, it will not change.
 
   Errors: `400 terminal:bad-text`, `args:*`; `403 terminal:not-a-plugin | untrusted | not-declared |
-  text-not-declared`; `409 terminal:unknown-session | unverified | no-tab | pid-mismatch | binding-unknown | unsupported | session-busy |
+  text-not-declared`; `409 terminal:unknown-session | unverified | no-tab | tab-ambiguous | pid-mismatch | binding-unknown | unsupported | session-busy |
   not-foreground | process-unknown | prompt-not-found | prompt-not-empty | prompt-mismatch | bridge-offline |
-  terminal-test-mode`; `423 estop`; `429 terminal:rate-limited` (`scope: requests|plugin|tab`, `retryAfterMs`); `501
-  terminal:bridge-outdated`; `502 terminal:cmux-failed | tmux-failed`, `504 terminal:bridge-timeout |
+  terminal-test-mode` (`no-tab` — no terminal knows the session's tab, or the terminal no longer shows it: the tab was
+  closed; `tab-ambiguous` — cmux names the session's terminal device in more than one tab); `423 estop`; `429 terminal:rate-limited` (`scope: requests|plugin|tab`, `retryAfterMs`); `501
+  terminal:bridge-outdated`; `502 terminal:cmux-failed | cmux-bad-output | cmux-output-too-large | tmux-failed`, `504 terminal:bridge-timeout |
   bridge-pickup-timeout | cmux-timeout | tmux-timeout | deadline` — a bridge or terminal failure; `503 terminal:disabled`
   — the service is off. What the plugin should do:
   - `prompt-not-empty` — the field holds a human draft. Faint text (the placeholder of a fresh session `Try "…"`,

@@ -697,7 +697,10 @@ public enum Explain {
         "awake:unsupported", "awake:not-granted", "awake:failed", "awake:disabled", "args:on:type",
         "registry:key-changed", "registry:key-unchanged", "registry:key-format", "registry:expired",
         "terminal:binding-unknown", "terminal:binding-unknown:process", "terminal:binding-unknown:tab",
-        "peer:bridge-launch", "peer:bridge-file",
+        "peer:bridge-launch", "peer:bridge-file", "terminal:no-tab", "terminal:tab-ambiguous",
+        "facts:tab-ambiguous", "facts:bridge-outdated", "facts:bridge-timeout", "facts:bridge-pickup-timeout",
+        "facts:cmux-failed", "facts:cmux-timeout", "facts:cmux-output-too-large", "facts:cmux-bad-output",
+        "facts:not-foreground", "facts:process-unknown", "facts:binding-unknown",
     ]
 
     /// What `POST /awake` refuses with ("Stay awake with the lid closed", Awake.swift).
@@ -833,6 +836,30 @@ public enum Explain {
             return tr("Вкладка закрыта или переместилась.", "The tab was closed or moved.")
         case "facts:no-terminal":
             return tr("Хаб не нашёл вкладку этой сессии: её терминал не поддерживается или вкладка закрыта.", "The hub couldn't find this session's tab: its terminal isn't supported or the tab is closed.")
+        case "facts:tab-ambiguous":
+            return tr("Терминал показывает эту сессию сразу в нескольких вкладках — хаб не выбирает наугад. Перейдите во вкладку сами.",
+                      "The terminal shows this session in more than one tab, and the hub doesn't guess. Go to the tab yourself.")
+        case "facts:bridge-outdated":
+            return tr("Мост cmux старее хаба и этого не умеет — остановите его (Ctrl-C во вкладке моста) и запустите заново командой из «Настройки → Терминал».",
+                      "The cmux bridge is older than the hub and can't do this — stop it (Ctrl-C in the bridge's tab) and start it again with the command from Settings → Terminal.")
+        case "facts:bridge-timeout", "facts:bridge-pickup-timeout":
+            return tr("Мост cmux не ответил вовремя — проверьте, что agenthub-bridge работает в своей вкладке, и повторите.",
+                      "The cmux bridge didn't answer in time — check that agenthub-bridge is running in its tab and try again.")
+        case "facts:cmux-failed", "facts:cmux-timeout", "facts:cmux-output-too-large":
+            return tr("\(q): cmux не выполнил команду моста — вкладка закрыта или cmux не отвечает.",
+                      "\(q): cmux didn't run the bridge's command — the tab is closed or cmux isn't responding.")
+        case "facts:cmux-bad-output":
+            return tr("cmux ответил мосту в незнакомом виде — похоже, эту версию cmux хаб ещё не знает. Обновите хаб.",
+                      "cmux answered the bridge in a form the hub doesn't know — this cmux version may be newer than the hub. Update the hub.")
+        case "facts:not-foreground":
+            return tr("Сессия сейчас не на переднем плане своей вкладки (остановлена Ctrl+Z или во вкладке работает другая программа) — хаб не нажимает клавиши в такую вкладку.",
+                      "The session isn't in the foreground of its tab right now (stopped with Ctrl+Z, or another program runs there), so the hub won't press keys in that tab.")
+        case "facts:process-unknown":
+            return tr("Хаб не смог проверить, что сессия на переднем плане своей вкладки, и ничего не нажал. Повторите чуть позже.",
+                      "The hub couldn't check that the session is in the foreground of its tab and pressed nothing. Try again a little later.")
+        case "facts:binding-unknown":
+            return tr("Хаб не смог убедиться, что вкладка терминала принадлежит этой сессии, и ничего не нажал. Повторите чуть позже.",
+                      "The hub could not make sure the terminal tab belongs to this session and pressed nothing. Try again a little later.")
         case "facts:focus-unsupported":
             return tr("Терминал этой сессии не умеет переходить во вкладку.", "This session's terminal can't go to its tab.")
         case "facts:esc-unsupported":
@@ -852,6 +879,12 @@ public enum Explain {
             return tr("\(q): терминал не ответил.", "\(q): the terminal didn't respond.")
         case "terminal:unsupported":
             return tr("Терминал этой сессии этого не умеет.", "This session's terminal doesn't support that.")
+        case "terminal:no-tab":
+            return tr("Хаб не нашёл вкладку этой сессии: её терминал не поддерживается или не показал вкладку с этой сессией. В неё ничего не напечатано.",
+                      "The hub couldn't find this session's tab: its terminal isn't supported or didn't report a tab for this session. Nothing was typed into it.")
+        case "terminal:tab-ambiguous":
+            return tr("Терминал показал несколько вкладок для этой сессии — хаб не выбирает наугад. В неё ничего не напечатано.",
+                      "The terminal reported more than one tab for this session, and the hub doesn't guess. Nothing was typed into it.")
         case "terminal:binding-unknown", "terminal:binding-unknown:process", "terminal:binding-unknown:tab":
             // `part` of the answer, when the caller has it, comes as the third segment
             let what = code.hasSuffix(":process")
@@ -957,6 +990,8 @@ public enum Explain {
             return tr("\(q): плагин отказал (\(why)).", "\(q): the plugin refused (\(why)).")
         }
         if result?["timedOut"]?.boolValue == true { return "\(q): " + timedOut(result, sentence: true, limitMs: limitMs) }
+        // a reason the shell has its own text for says more than the bare exit code next to it (a terminal's failure)
+        if let e = result?["error"]?.stringValue, let t = known("facts:\(e)", label: label) { return t }
         if let code = result?["code"]?.intValue { return tr("\(q): команда завершилась с ошибкой (код \(code)).", "\(q): the command failed (exit code \(code)).") }
         if let e = result?["error"]?.stringValue { return text(code: "facts:\(e)", status: 200, label: label) }
         return label
@@ -988,6 +1023,7 @@ public enum Explain {
         if let message, !message.isEmpty { title = message }
         else if reason != nil { title = tr("Плагин отказал", "The plugin refused") }
         else if result?["timedOut"]?.boolValue == true { title = timedOut(result, sentence: false, limitMs: limitMs) }
+        else if let e = result?["error"]?.stringValue, let t = known("facts:\(e)", label: label) { title = t }
         else if exit != nil { title = tr("Команда завершилась с ошибкой", "The command failed") }
         else if let e = result?["error"]?.stringValue { title = text(code: "facts:\(e)", status: 200, label: label) }
         else { title = tr("Не получилось", "It didn't work") }

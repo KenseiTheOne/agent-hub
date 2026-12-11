@@ -15,6 +15,9 @@ struct PluginManagerView: View {
     private let autoFetchedStore = State(initialValue: false)
     private var autoFetched: Bool { get { autoFetchedStore.wrappedValue } nonmutating set { autoFetchedStore.wrappedValue = newValue } }
 
+    /// The search query (task 144): filters both tabs, kept when switching between them.
+    private let queryStore = State(initialValue: "")
+    private var query: String { get { queryStore.wrappedValue } nonmutating set { queryStore.wrappedValue = newValue } }
     private var catalog: RegistryCatalog? { store.catalog }
     /// The tab as a segment index — via the State storage's projectedValue (written from a Binding closure).
     private var tabIndex: Binding<Int> {
@@ -31,7 +34,8 @@ struct PluginManagerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
+            header.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
+            searchField.padding(.horizontal, 20).padding(.bottom, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     banners
@@ -104,6 +108,35 @@ struct PluginManagerView: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+
+    // MARK: search (task 144)
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+            TextField("", text: queryStore.projectedValue, prompt: Text(tr("Поиск по названию и описанию", "Search by name and description")))
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .onExitCommand { query = "" }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("Очистить поиск", "Clear search"))
+            }
+        }
+        .padding(.horizontal, 11).frame(height: 30)
+        .background(Capsule().fill(Color.white.opacity(0.07)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+
+    /// "Nothing found" for a query that filtered a non-empty list down to nothing.
+    private var nothingFound: some View {
+        Text(tr("Ничего не найдено по «\(query.trimmingCharacters(in: .whitespaces))»", "Nothing matches “\(query.trimmingCharacters(in: .whitespaces))”"))
+            .foregroundStyle(.secondary).padding(.top, 20).frame(maxWidth: .infinity)
     }
 
     // MARK: registry states
@@ -249,13 +282,17 @@ struct PluginManagerView: View {
                            version: l.version, tier: .local, sfimage: "hammer",
                            note: l.disabled.map { tr("Заблокирован реестром: \($0)", "Blocked by the registry: \($0)") } ?? heldNote(l.id), permissions: l.permissions))
         }
-        return out
+        // built-in → official → own → community → local, alphabetical inside a group (task 143)
+        return PluginListing.sorted(out, tier: \.tier, title: \.title, id: \.id)
     }
 
     @ViewBuilder private var installedList: some View {
-        let list = rows
-        if list.isEmpty {
+        let all = rows
+        let list = all.filter { PluginListing.matches(query, [$0.title, $0.id, $0.desc]) }
+        if all.isEmpty {
             Text(tr("Плагинов нет", "No plugins")).foregroundStyle(.secondary).padding(.top, 20)
+        } else if list.isEmpty {
+            nothingFound
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(list.enumerated()), id: \.element.id) { i, r in
@@ -380,17 +417,20 @@ struct PluginManagerView: View {
                 .padding(.top, 30).frame(maxWidth: .infinity)
             } else if c.plugins.isEmpty {
                 Text(tr("В каталоге пока нет плагинов", "No plugins in the catalog yet")).foregroundStyle(.secondary).padding(.top, 30).frame(maxWidth: .infinity)
+            } else if catalogItems(c).isEmpty {
+                nothingFound
             } else {
                 // Grid, not LazyVGrid: cards in one row have the same height, as in the mockup. Two columns only when
                 // a card has room for the installed plugin's button row ("Update to X" + "Remove"): in a narrow
                 // window (panel from 960 pt) — one column, otherwise the buttons pushed the Grid past the scroll edge.
                 let cols = catalogWidth >= Self.twoColumnMinWidth ? 2 : 1
+                let items = catalogItems(c)
                 Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                    ForEach(Array(stride(from: 0, to: c.plugins.count, by: cols)), id: \.self) { i in
+                    ForEach(Array(stride(from: 0, to: items.count, by: cols)), id: \.self) { i in
                         GridRow(alignment: .top) {
-                            catalogCard(c.plugins[i])
+                            catalogCard(items[i])
                             if cols == 2 {
-                                if i + 1 < c.plugins.count { catalogCard(c.plugins[i + 1]) } else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+                                if i + 1 < items.count { catalogCard(items[i + 1]) } else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
                             }
                         }
                     }
@@ -405,6 +445,12 @@ struct PluginManagerView: View {
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text(tr("Загружаю…", "Loading…")).foregroundStyle(.secondary) }
                 .padding(.top, 30).frame(maxWidth: .infinity)
         }
+    }
+
+    /// The catalog's cards: by tier, alphabetical inside (task 143), narrowed by the search (task 144).
+    private func catalogItems(_ c: RegistryCatalog) -> [CatalogPlugin] {
+        PluginListing.sorted(c.plugins, tier: \.tier, title: \.displayTitle, id: \.id)
+            .filter { PluginListing.matches(query, [$0.displayTitle, $0.id, $0.desc]) }
     }
 
     private func catalogCard(_ p: CatalogPlugin) -> some View {

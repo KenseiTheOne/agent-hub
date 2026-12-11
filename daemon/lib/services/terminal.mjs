@@ -66,6 +66,8 @@ const ADAPTER_STATUS = {
   "cmux-timeout": 504,
   "tmux-timeout": 504,
   "no-tab": 409,
+  "tab-ambiguous": 409,
+  "binding-unknown": 409,
   "terminal-test-mode": 409,
 };
 
@@ -269,7 +271,11 @@ export class TerminalService {
     // a stopped (Ctrl+Z) or background process: the screen shows an old input field, and the line would go to the shell
     const fg = await this.foreground(q.s.pid);
     if (fg !== true) return this.deny(p.pl, "send-text", p.sid, 409, fg === false ? "terminal:not-foreground" : "terminal:process-unknown");
-    const tab = `${q.target.terminal}:${q.target.tab ?? q.target.surfaceId}`;
+    // The per-tab rate is keyed by the session's process (pid and start time — both known here, or typing was refused
+    // above): one live process sits in one tab. Not by the adapter's tab key — an adapter may name the same tab differently
+    // from one request to the next (cmux: by its record, or by the process when the record is gone) — and not by the
+    // session id, which changes in the same tab (/clear, /resume): the limit must not start over with either.
+    const tab = `proc:${q.s.pid}:${q.s.startSec}`;
     const wPl = this.sends.wait(p.pl.id, this.sendPerMin);
     const wTab = this.sends.wait(tab, this.sendPerTabPerMin);
     if (wPl || wTab) return this.deny(p.pl, "send-text", p.sid, 429, "terminal:rate-limited", { scope: wPl ? "plugin" : "tab", retryAfterMs: Math.max(wPl, wTab) });

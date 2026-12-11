@@ -186,8 +186,13 @@ test("claude-sessions: frame — waiting ones on top, session parameters for the
       assert.ok(effects.includes(`session.stop ${SID.busy}`));
       assert.ok(!effects.includes(`session.interrupt ${SID.idle}`), "only a running turn can be interrupted");
     }
+    // a terminal session the cmux file doesn't list (its entry expired, or another terminal): no "not in a cmux tab" mark,
+    // and the tab is left to the core — session.focus by the session id
     const idle = sessions.find((s) => s.params.session === SID.idle);
-    assert.match(idle.title, /свободна \(не во вкладке cmux\)/);
+    assert.match(idle.title, /^gamma — свободна$/);
+    assert.ok(!idle.params.surfaceId);
+    assert.ok(effects.includes(`session.focus ${SID.idle}`), effects.join("\n"));
+    assert.ok(!effects.includes(`session.focus ${SID.busy}`), "a session with a tab in the cmux file keeps cmux.focus");
     // cmux: running + dead pid + fresh record → died mid-turn; no session= (there's no signature there)
     const died = byTitle(parsed.body, /оборвалась посреди работы/);
     assert.equal(died.event, `died:${SID.deadCmux}`);
@@ -215,7 +220,7 @@ test("claude-sessions: hints — status shell, pid reused (procStart mismatch), 
     const { parsed, text } = await p.frame();
     const shell = parsed.body.find((i) => i.params.session === SID.shell);
     assert.ok(shell, text);
-    assert.match(shell.title, /^shelly — shell \(не во вкладке cmux\)$/);
+    assert.match(shell.title, /^shelly — shell$/);
     assert.ok(!shell.params.sessionStatus, "shell is not a registry status");
     assert.ok(!parsed.body.some((i) => i.params.session === SID.reused), "a reused pid is not a session");
     // busy per the file and not alive → died mid-turn (fresh record)
@@ -724,4 +729,51 @@ test("claude-sessions: header counts working sessions next to the waiting ones",
   assert.equal(en.header[0].params.tile, "1 wait · 2 run");
   const ru = parseOutput(C.render({ sessions: [s("waiting", 1), s("idle", 2)], died: [], problems: [], agentsOk: true }, Date.now(), "ru"));
   assert.equal(ru.header[0].title, "1 сессия ждёт вас");
+});
+
+test("claude-sessions: a session the cmux file doesn't list — session.focus by its id and no \"not in a cmux tab\" mark; a background run keeps the mark and gets no button", () => {
+  const SURFACE = "AAAAAAAA-0000-4000-8000-000000000001";
+  const WORKSPACE = "BBBBBBBB-0000-4000-8000-000000000001";
+  const s = (i, extra = {}) => ({ status: "idle", sessionId: `0000000${i}-0000-4000-8000-000000000000`, pid: 100 + i, name: `demo-${i}`, cwd: "/tmp", kind: "interactive", ...extra });
+  const listed = s(1, { surfaceId: SURFACE, workspaceId: WORKSPACE, lifecycle: "idle" });
+  const expired = s(2, { status: "busy" }); // idle in its cmux tab for more than 7 days: cmux dropped the entry
+  const fileOnly = s(3, { kind: undefined, source: "file" });
+  const background = s(4, { entrypoint: "sdk-cli" });
+  const otherKind = s(5, { kind: "sdk-ts" });
+  const cli = s(6, { entrypoint: "cli" }); // started from a terminal, per its own session file
+  const panel = s(7, { entrypoint: "claude-vscode", status: "busy" }); // an editor's own panel: no terminal tab
+  for (const lang of ["ru", "en"]) {
+    const f = parseOutput(C.render({ sessions: [listed, expired, fileOnly, background, otherKind, cli, panel], died: [], problems: [], agentsOk: true }, Date.now(), lang));
+    assert.deepEqual(f.warnings, []);
+    const row = (x) => f.body.find((i) => i.params.session === x.sessionId);
+    const effects = f.body.map((i) => i.effect).filter(Boolean);
+    const mark = lang === "ru" ? "не во вкладке cmux" : "not in a cmux tab";
+    // listed in the cmux file — as before: the tab id from the file
+    assert.ok(effects.includes(`cmux.focus ${SURFACE} workspaceId=${WORKSPACE}`));
+    assert.ok(!effects.includes(`session.focus ${listed.sessionId}`));
+    assert.ok(!row(listed).title.includes(mark));
+    // not listed: the core finds the tab by the session id; interrupt and stop as for any terminal session
+    for (const x of [expired, fileOnly, cli]) {
+      assert.ok(effects.includes(`session.focus ${x.sessionId}`), `${lang}: ${effects.join("\n")}`);
+      assert.ok(!row(x).title.includes(mark), row(x).title);
+      assert.ok(!row(x).params.surfaceId);
+      assert.ok(effects.includes(`session.stop ${x.sessionId}`));
+    }
+    assert.ok(effects.includes(`session.interrupt ${expired.sessionId}`));
+    assert.ok(!effects.some((e) => e.startsWith("cmux.focus") && e.includes(expired.sessionId)));
+    // background runs (claude -p, the SDK) have no tab: the mark stays, no button
+    for (const x of [background, otherKind]) {
+      assert.ok(row(x).title.includes(mark), row(x).title);
+      assert.ok(!effects.some((e) => e.endsWith(x.sessionId)), `no offers for ${x.name}`);
+    }
+    // a session that says itself it was not started from a terminal (entrypoint is known and is not "cli"): the mark stays
+    // and there is no "Go to tab" that could only be refused; it is still a session a human drives — interrupt and stop
+    assert.ok(row(panel).title.includes(mark), row(panel).title);
+    assert.ok(!effects.includes(`session.focus ${panel.sessionId}`));
+    assert.ok(effects.includes(`session.interrupt ${panel.sessionId}`));
+    assert.ok(effects.includes(`session.stop ${panel.sessionId}`));
+  }
+  // the plugin declares the effect it offers (the core drops an offer of an undeclared primitive)
+  const head = readFileSync(FILE, "utf8").split("\n").slice(0, 40).join("\n");
+  assert.match(head, /<agenthub\.effects>cmux\.focus,session\.focus,session\.interrupt,session\.stop<\/agenthub\.effects>/);
 });

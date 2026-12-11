@@ -397,7 +397,9 @@ composed from the conversation, `derived` — from the folder and branch): `/sta
 name is not put into `Cache/claude-sessions.json` (`name: null`). These fields and the `Cache/claude-sessions.json` file
 (below, "Other files") are metadata only. `terminal` and `focusable` (contract 3) are computed by the core on every
 response and are not stored in the registry: `terminal` — the id of the terminal layer adapter (`lib/terminals/`) that
-found the session tab (`cmux`, `tmux`, `iterm2`, `terminal-app`; a string, as in contract 3), otherwise `null`;
+found the session tab (`cmux`, `tmux`, `iterm2`, `terminal-app`; a string, as in contract 3), otherwise `null` (a cmux
+session is found by cmux's own session file, and one that file no longer lists — by its process: cmux is the nearest
+terminal among its ancestors);
 `focusable` — the tab was found and the adapter can switch to it (`session.focus`); `terminalInfo` — `{adapter, label,
 capabilities, focusable, via}` or `null`: what the hub can do in that terminal (`focus`, `read-screen`, `send-text`,
 `send-esc`, `launch`), `via: "bridge"` — through the cmux bridge. The adapter's availability (the cmux bridge) is not
@@ -981,13 +983,21 @@ reused pid cannot be ruled out; `tab` — the terminal's record of the tab carri
 `bound: false`),
 the session is free (`409 terminal:session-busy`: the registry status, without it — the terminal's), the process is not
 stopped and is in the foreground of its terminal (`409 terminal:not-foreground|process-unknown`) and the typing rate per
-plugin and per tab (`429`, `scope: plugin|tab`). Then the terminal:
-`409 terminal:bridge-offline|no-tab|prompt-not-found|prompt-not-empty|session-busy|prompt-mismatch|terminal-test-mode`,
-`501 terminal:bridge-outdated` (a bridge without these operations), `502 terminal:cmux-failed|tmux-failed`,
+plugin and per tab (`429`, `scope: plugin|tab`; the tab is counted by the session's process, pid and start time — one
+live process sits in one tab, whatever key the adapter gives the tab and whatever the session id becomes after `/clear`
+or `/resume`). Then the terminal:
+`409 terminal:bridge-offline|no-tab|tab-ambiguous|prompt-not-found|prompt-not-empty|session-busy|prompt-mismatch|terminal-test-mode`
+(`no-tab` — the terminal does not show a tab for the session's process; `tab-ambiguous` — a cmux session the cmux file
+does not list, and cmux names its terminal device in more than one tab: the hub does not guess),
+`501 terminal:bridge-outdated` (a bridge without these operations, or without `find-surface` for a cmux session the cmux
+file does not list), `502 terminal:cmux-failed|cmux-bad-output|cmux-output-too-large|tmux-failed` (`cmux-bad-output` —
+cmux answered `find-surface` with something that is not the tree the bridge knows: another cmux version;
+`cmux-output-too-large` — its answer did not fit the bridge's buffer),
 `504 terminal:bridge-timeout|bridge-pickup-timeout|cmux-timeout|tmux-timeout|deadline` (Enter only before the `enterBy` deadline the
 daemon puts into the operation; a late bridge answer is `bridge-op-late` in the journal). No service —
 `503 terminal:disabled`. Journal: `terminal-send {plugin, sessionId, surfaceId, workspaceId, terminal, tab, len, sha, head,
-ok, error}` (`surfaceId`/`workspaceId` — cmux only, `tab` — the adapter's tab key) (head — the declared slash command at the start of the line, sha — 12 characters of the line's sha256, only
+ok, error}` (`surfaceId`/`workspaceId` — cmux only, and `null` for a cmux session found by its process: the tab found for
+it is in the `bridge-op` line of `find-surface`; `tab` — the adapter's tab key, there `pid:<pid>`) (head — the declared slash command at the start of the line, sha — 12 characters of the line's sha256, only
 together with head; for a line under the `*` permission both are `null`; in the main journal only — it is a routine
 record, up to `sendPerMin` a minute, and the audit log is kept for rare ones),
 `bridge-op-late {op, opId, sessionId, surfaceId, ok, error, lateMs}` (also in the audit log) and
@@ -1319,11 +1329,13 @@ or an error → `{}` (while paused, handlers are called only for `SessionStart`,
 
 `session.focus <sessionId>` (contract 3) — switch to the tab of a Claude Code session from the core registry. The
 terminal layer (`daemon/lib/terminals/`, `locate`) finds the tab, and the adapter switches to it (`focus`; cmux — the
-bridge operation `surface.focus`). `remoteAllowed: false`. Refusals before switching — 409 `facts:unknown-session` (not
+bridge operation `surface.focus`; for a session cmux's own file no longer lists — cmux drops entries idle for 7 days —
+the tab is first found by the tty of the session's process, the bridge operation `find-surface`). `remoteAllowed: false`. Refusals before switching — 409 `facts:unknown-session` (not
 in the registry), `facts:no-terminal` (no adapter knows the tab), `facts:pid-mismatch` (the terminal tab belongs to
 another process), `facts:focus-unsupported` (the adapter cannot switch), `facts:bridge-offline` (the cmux adapter
 without the bridge); a switch failure — 200 `{ok: false, result: {error, terminal}}` with the adapter code
-(`bridge-outdated`, `bridge-timeout`, `tmux-failed`, `osascript-failed` — macOS did not allow controlling the terminal,
+(`bridge-outdated`, `bridge-timeout`, `no-tab` — the terminal does not show a tab for the session's process,
+`tab-ambiguous`, `cmux-bad-output`, `tmux-failed`, `osascript-failed` — macOS did not allow controlling the terminal,
 `terminal-test-mode` — a test hub never touches real terminals, …). The action text: "Go to tab "<session name>"" (a
 conversation-based auto-title is not shown), otherwise "…session <first 8 characters of the id>…".
 It also takes a non-Claude agent session from `externalSessions` (hub 0.1.3+): `sessionId` is then
@@ -1338,9 +1350,16 @@ the same primitive under its former name: accepted until the next contract, `/st
 `aliasOf: "terminal.focus", deprecated: true`, and in `<agenthub.effects>` either name allows the other.
 
 `session.interrupt <sessionId>` — Esc in the session's tab through its terminal adapter, only while a turn is running
-(cmux: `agentLifecycle: running`; terminals without their own turn state, tmux: the registry status `busy`). Refusals —
+(cmux: `agentLifecycle: running`; terminals without their own turn state — tmux, and cmux for a session its file no
+longer lists: the registry status `busy`), and only when the session's process can take the key: not stopped (Ctrl+Z) and
+in the foreground group of its terminal — otherwise Esc would go to whatever runs in the tab now. Refusals —
 409 `facts:unknown-session`, `facts:no-terminal`, `facts:pid-mismatch`, `facts:esc-unsupported` (iTerm2, Terminal.app),
-`facts:bridge-offline` (cmux), `facts:not-running`.
+`facts:bridge-offline` (cmux), `facts:not-running`. At run time — 200 `{ok: false, result: {error, terminal?}}`:
+`not-foreground` (the process is stopped or in the background of its tab), `process-unknown` (its state cannot be read),
+the facts above if they changed meanwhile, and the adapter's code — for a cmux session found by its process `no-tab`,
+`tab-ambiguous`, `binding-unknown` (the process start time is not known on both sides), `bridge-outdated`,
+`cmux-bad-output`, `bridge-timeout`. For that session the checks run twice: before the tab is looked up and again right
+before the key (the lookup goes through the bridge and may take seconds; the turn may have ended and a dialog opened).
 
 `session.launch` — a new tab in the launch terminal (`/state.terminals.launch`: `services.terminal.launch` or auto).
 Refusals besides the folder and name checks — `facts:no-launch-terminal` (no terminal can open a tab),

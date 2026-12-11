@@ -6,8 +6,9 @@
 //   claude → zsh → tmux (server)                 → tmux
 //   claude → zsh → login → iTermServer-… | iTerm2 → iterm2
 //   claude → zsh → login → Terminal              → terminal-app
-//   claude → zsh → login → cmux | Ghostty | kitty | WezTerm | … → that host (no chain adapter: cmux finds its tabs
-//                                                  from its own session file; the others have no adapter yet)
+//   claude → zsh → login → cmux                  → cmux (its adapter finds tabs from cmux's own session file first; a
+//                                                  session that file no longer lists — by this chain)
+//   claude → zsh → login → Ghostty | kitty | WezTerm | … → that host (no adapter yet)
 // The process environment (TERM_PROGRAM, TMUX) is not read: it may hold secrets of the session.
 
 import { basename } from "node:path";
@@ -76,7 +77,7 @@ export function hostOf(pid, facts, { now = Date.now() } = {}) {
 }
 
 // The controlling terminal device of a process ("/dev/ttys004") — for the adapters that find a tab by its tty (tmux, iTerm2,
-// Terminal.app). facts.processTty(pid) → "ttys004" | "/dev/ttys004" | null. Asked only when an operation runs.
+// Terminal.app; cmux for a session its own file no longer lists). facts.processTty(pid) → "ttys004" | "/dev/ttys004" | null. Asked only when an operation runs.
 export function ttyOf(pid, facts) {
   let t = null;
   try {

@@ -2,7 +2,7 @@
 
 The bridge is a small process that lives in a **pinned cmux tab** and runs allowlisted cmux operations for the daemon
 (three since stage 5; `read-screen` and `send-text` since contract 3, for the terminal layer and the `/terminal/*`
-routes of trusted plugins). Inside a cmux tab it legitimately inherits access to the cmux socket; the daemon itself
+routes of trusted plugins; `find-surface` for sessions cmux's own file no longer lists). Inside a cmux tab it legitimately inherits access to the cmux socket; the daemon itself
 neither has nor gets that access. The daemon takes a process for the bridge — peer class `bridge`, which may use only
 the `/bridge/*` routes — when all of this holds: the interpreter runs the script directly (it is `argv[1]`, with no
 `--require` / `--import` / `--eval` / `--inspect` before it); the script's real path, not a symlink with its name, is one
@@ -55,12 +55,18 @@ daemon sent. Stop it and start the printed one.
 | `new-workspace` | `new-workspace --name N --cwd D --command '<bridge/launch.sh>' '<uuid>' '<N>' '<prompt file>'` |
 | `read-screen` (contract 3) | `read-screen --workspace W --surface S` — visible screen only, without `--scrollback` or `--lines`; the daemon receives only input-field flags `{promptFound, promptEmpty, busy}` computed from the last N ≤ 30 lines, **never the text** |
 | `send-text` (contract 3) | `read-screen` → field found, empty, no turn running → `send --workspace W --surface S -- <line>` → `read-screen` → the field contains exactly that line → `send-key --workspace W --surface S enter` |
+| `find-surface` | `--json --id-format uuids tree --all` — read-only; the daemon gives a terminal device (`tty`: `/dev/ttysNNN`) and receives only `{surfaceId, workspaceId}` of the single terminal tab that holds it, **never titles, addresses or the tree** |
 
 - The tab and workspace are **always passed explicitly**; `CMUX_SURFACE_ID`, `CMUX_PANEL_ID`, `CMUX_TAB_ID` are removed
   from the child cmux environment, so a missing flag cannot land in the bridge's own tab.
 - An extra field in an operation, another key, another operation → `not-allowed` / `bad-*`, cmux is not called.
 - An operation with an expired `expiresAt` is not run (`expired`): the daemon drops an operation that was not picked up
   within `pickupMs` (5 s), so Esc cannot be pressed later during someone else's turn.
+- An operation may carry `deadline` — the moment the daemon stops waiting for it (a little earlier: a tenth of the wait,
+  at most 1 s). The bridge then starts no cmux command after it (`deadline`) and gives a running one no more time than
+  is left, so neither Enter nor Esc is pressed once the daemon has answered "timed out" — a caller that retries would
+  otherwise send the line twice. The daemon sets it for calls with a shortened wait: the operation that follows
+  `find-surface` in the same time window, and the lookup itself.
 - `read-screen` / `send-text`: the Claude Code input field is a line with `>` or `❯` right under a `─` rule, plus the
   lines up to the next rule (the older `│ … │` frame too); a turn is running when "esc to interrupt" is outside the
   field. `send-text` refusals: `prompt-not-found`, `prompt-not-empty` (a human draft: the typed characters are erased, the draft
@@ -75,6 +81,21 @@ daemon sent. Stop it and start the printed one.
   leading or trailing spaces, 1…200 characters; Enter is pressed only as a key after the check (`send-key` still allows
   only `escape`). Neither the screen text nor the line ends up in the result, in the bridge's stderr or in the daemon
   journal (`bridge-op` is metadata only).
+- `find-surface`: which cmux tab a process runs in, by the process's controlling terminal. cmux drops an entry of
+  `claude-hook-sessions.json` it has not updated for 7 days (only a real prompt updates one), so a session left idle for
+  a week is open in its tab but missing from the file; the cmux adapter then asks the bridge for the tab of the
+  session's tty (the daemon takes the tty from the process table — the process environment is never read — and only
+  for an interactive Claude Code process whose nearest terminal ancestor is cmux; a `claude -p` run started in a tab
+  shares that tab's device and is not taken). The bridge walks `windows[].workspaces[].panes[].surfaces[]`
+  and counts the surfaces with `type: "terminal"` whose `tty` is exactly that device: one — its id and the id of the
+  workspace that holds it, both UUIDs; none — `no-tab`; two or more — `tab-ambiguous` (the hub never guesses which tab
+  gets the keys). The tree is read strictly, so that another cmux's output is not taken for "no such tab":
+  `cmux-bad-output` when the answer is not JSON, a level is not a list of objects, a tab has no `type`, there are
+  terminal tabs and none of them has a `tty`, or the ids are not UUIDs. An answer larger than the bridge's buffer
+  (1 MiB) is `cmux-output-too-large` for any operation — not `cmux-timeout`, which is for a cmux that did not answer in
+  10 s. `tty` must match `/dev/tty[A-Za-z0-9]{1,12}` (`bad-tty`). The lookup runs before every operation on such a
+  session (a tab can move to another workspace), and the two share one time window: the daemon gives the operation
+  only what the lookup left of a single call's pickup + result time, and both carry `deadline` (above).
 - `new-workspace`: the name is letters/digits, space, `. _ ( ) -`; the prompt file is exactly
   `<AGENTHUB_HOME>/launch/<uuid>.prompt`, a regular file, owned by the user, mode 0600. The bridge builds the tab
   command only from these values; it does not accept arbitrary command text.
@@ -94,8 +115,19 @@ Remote Control switch was off: `launch.sh` deletes it and runs without `--remote
 |---|---|
 | `POST /bridge/hello` `{version}` | registration; `409 bridge:busy` if another bridge is alive |
 | `GET /bridge/next?wait=<ms≤25000>` | long poll: `200 {op}` or `204`; `409 bridge:not-registered` — say hello again |
-| `POST /bridge/result/:id` `{ok, code, error?, workspaceId?, promptFound?, promptEmpty?, busy?}` | result (metadata only; field flags only for `read-screen`/`send-text`, booleans only) |
+| `POST /bridge/result/:id` `{ok, code, error?, workspaceId?, surfaceId?, promptFound?, promptEmpty?, busy?}` | result (metadata only; field flags only for `read-screen`/`send-text`, booleans only; `surfaceId` only for `find-surface`, a UUID only) |
 | `POST /bridge/bye` | disconnect |
+
+**Versions.** The protocol has no version number of its own: `hello` carries the hub version (the `VERSION` file) for
+display, and the daemon and the bridge ship together. In an installed hub a previous version's bridge never serves the
+new daemon ("Hub updates" above): the daemon does not take it for a bridge (`403` on `hello`), the wrapper restarts it
+from the new version, and a bridge started without the wrapper keeps printing the command to start — until then every
+cmux operation answers `bridge-offline`. `bridge-outdated` is for the other case, a bridge whose **running code is
+older than the file at its path**: a working copy that was updated while the bridge kept running. The daemon accepts it
+by its path, it does not know a newer operation and answers `not-allowed`, and the cmux adapter turns that into
+`bridge-outdated` (`501 terminal:bridge-outdated` for a plugin; the app says to restart the bridge). With `find-surface`
+that means: sessions listed in the cmux file keep working through such a bridge, the ones found by their process wait
+for its restart.
 
 The bridge counts as connected while it keeps polling (`staleMs` 40 s). The daemon writes every operation to the
 journal (`bridge-op`: op, opId, surfaceId, workspaceId, sessionId, ok, code, error, ms) and to the bus (`bridge.op`);
@@ -111,9 +143,9 @@ gone stale while the confirmation was open (the turn ended, a scheduled run star
 
 | Primitive | Level | remoteAllowed | What it does | 409 reasons |
 |---|---|---|---|---|
-| `session.focus sessionId` | immediate (for cli and third-party plugins too) | no | the core terminal layer finds the session tab; the cmux adapter uses bridge `surface.focus` | `unknown-session`, `no-terminal`, `pid-mismatch`, `focus-unsupported`, `bridge-offline` |
+| `session.focus sessionId` | immediate (for cli and third-party plugins too) | no | the core terminal layer finds the session tab; the cmux adapter uses bridge `surface.focus` (after `find-surface` for a session the cmux file does not list) | `unknown-session`, `no-terminal`, `pid-mismatch`, `focus-unsupported`, `bridge-offline` |
 | `cmux.focus surfaceId [workspaceId]` | immediate (for cli and third-party plugins too); kept for compatibility — new plugins use `session.focus` | no | bridge: switch to the tab | `bridge-offline`, `unknown-surface`, `workspace-mismatch` |
-| `session.interrupt sessionId` | immediate (app only) | yes | bridge: Esc in the session tab | `unknown-session`, `bridge-offline`, `no-cmux-session`, `pid-mismatch`, `not-running`, `no-surface` |
+| `session.interrupt sessionId` | immediate (app only) | yes | bridge: Esc in the session tab (after `find-surface` for a session the cmux file does not list); only for a process in the foreground of its tab — at run time `ok: false` with `not-foreground` / `process-unknown` | `unknown-session`, `bridge-offline`, `no-cmux-session`, `pid-mismatch`, `not-running`, `no-surface` |
 | `session.stop sessionId` | confirmation | yes | `kill -TERM <pid>` | `unknown-session`, `no-start`, `session-file-mismatch`, `non-interactive`, `proc-start-mismatch`; at run time — `pid-reused`, `signature:*` (ok:false) |
 | `session.launch cwd name [prompt]` | immediate (app only, from the form) | no | bridge: new tab + `launch.sh` | `bad-name`, `bad-cwd`, `forbidden-cwd`, `bridge-offline`; for a plugin offer — `offer-not-allowed` (the core passes the plugin id to `verifyFacts`, refusal comes before anything runs) |
 
@@ -125,7 +157,8 @@ The shared reason `actions-off` means the `actions` service is not running (fail
 adapter `cmux.mjs`) from the `terminal` service through the `POST /terminal/read-screen` and `POST /terminal/send-text`
 routes, which are available only to a trusted plugin process (a run, streamable or action) with the
 `<agenthub.terminal>` permission ([`docs/extension-points.md`](../docs/extension-points.md), "Contract 3"). The session
-tab comes from `claude-hook-sessions.json` (the same record for the same pid and start time as in the core registry);
+tab comes from `claude-hook-sessions.json` (the same record for the same pid and start time as in the core registry),
+and for a session that file does not list — from `find-surface` by the tty of the session's process;
 whether the session is free comes from the Claude Code status in the core registry, and without it from
 `agentLifecycle: idle`; the Claude Code process must not be stopped and must be in the foreground of its terminal. For
 `send-text` the daemon sets an `enterBy` deadline: after it the bridge does not press Enter (`deadline`) — the daemon

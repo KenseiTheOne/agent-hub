@@ -252,7 +252,8 @@ test("terminal permission: parsing entries, line words, risk and the consent win
 // ---------- bridge: the allowlist grows only by read-screen and send-text ----------
 
 test("bridge: read-screen and send-text have an explicit target, a screen without history, a line without control characters", () => {
-  assert.deepEqual(OPS, ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text"]);
+  // find-surface (a tab by its terminal device, test/terminal-cmux-tty.test.mjs) reads cmux's tree and types nothing
+  assert.deepEqual(OPS, ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text", "find-surface"]);
   assert.deepEqual(BRIDGE_OPS, OPS);
   assert.deepEqual(buildArgv({ op: "read-screen", surfaceId: SURF, workspaceId: WS }).argvs, [["read-screen", "--workspace", WS, "--surface", SURF]]);
   const b = buildArgv({ op: "send-text", surfaceId: SURF, workspaceId: WS, sessionId: SID, text: "/model opus" });

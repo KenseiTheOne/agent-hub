@@ -15,8 +15,14 @@
 //                    → read-screen: Claude Code asks about exactly this command ("1. Yes, … <argument>") → enter once more
 //                    Enter only before enterBy (deadline from the daemon): later the daemon has already told the plugin the line didn't go
 //                    the line — printable ASCII without "\" (cmux send treats \n, \r, \t as Enter and Tab), 1…200 chars
+//   find-surface   → cmux --json --id-format uuids tree --all                  (which tab holds the terminal device <tty>)
+//                    only {surfaceId, workspaceId} of the single terminal tab with that tty go to the daemon — no titles,
+//                    no addresses, not the tree; no such tab — no-tab, two or more — tab-ambiguous, an answer that is not
+//                    the tree this bridge knows — cmux-bad-output
 // The target (tab, workspace) is always given explicitly: otherwise cmux would take $CMUX_SURFACE_ID — the bridge's own tab.
-// An operation with an expired expiresAt is not executed. The result is metadata only (ok, code, workspaceId, input field flags);
+// An operation with a `deadline` (the moment the daemon stops waiting for it) starts no cmux command after that moment, and
+// a command that is running is cut at it: no key is pressed once the daemon has answered "timed out".
+// An operation with an expired expiresAt is not executed. The result is metadata only (ok, code, workspaceId, surfaceId, input field flags);
 // neither the screen text nor the typed line gets into the result or the bridge's stderr.
 // The daemon logs every operation (bridge-op); the bridge writes the same short line to its own stderr.
 //
@@ -54,7 +60,9 @@ export const LAUNCH_SH = join(HERE, "launch.sh");
 const UUID_RE = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SESSION_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,63}$/u;
-export const OPS = ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text"];
+export const OPS = ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text", "find-surface"];
+// A terminal device as the daemon names it (find-surface): "/dev/ttys004".
+const TTY_RE = /^\/dev\/tty[A-Za-z0-9]{1,12}$/;
 const CMUX_TIMEOUT_MS = 10_000;
 // A line for send-text: printable ASCII (space … "~") without backslash, without a leading or trailing space.
 // No control characters or line breaks: the bridge itself presses Enter as a single key after checking the field.
@@ -118,8 +126,15 @@ export function buildArgv(op, { launchDir, launchSh = LAUNCH_SH, uid = process.g
     "new-workspace": ["cwd", "name", "sessionId", "promptFile"],
     "read-screen": ["surfaceId", "workspaceId", "sessionId", "lines"],
     "send-text": ["surfaceId", "workspaceId", "sessionId", "text", "enterBy"],
+    "find-surface": ["tty"],
   }[op.op];
-  for (const k of Object.keys(op)) if (!["op", "id", "expiresAt", ...known].includes(k)) return { error: `bad-field:${k.slice(0, 32)}` };
+  for (const k of Object.keys(op)) if (!["op", "id", "expiresAt", "deadline", ...known].includes(k)) return { error: `bad-field:${k.slice(0, 32)}` };
+  if (op.deadline !== undefined && !Number.isFinite(op.deadline)) return { error: "bad-deadline" };
+  if (op.op === "find-surface") {
+    if (typeof op.tty !== "string" || !TTY_RE.test(op.tty)) return { error: "bad-tty" };
+    // read-only: the whole tree of windows, with full ids; the answer is cut down to two ids in surfaceByTty
+    return { argvs: [["--json", "--id-format", "uuids", "tree", "--all"]] };
+  }
   if (op.op === "surface.focus" || op.op === "send-key" || op.op === "read-screen" || op.op === "send-text") {
     if (!UUID_RE.test(op.surfaceId || "")) return { error: "bad-surface" };
     if (!UUID_RE.test(op.workspaceId || "")) return { error: "bad-workspace" };
@@ -176,13 +191,65 @@ export function childEnv(env = process.env) {
   return out;
 }
 
-function execCmux(cmux, argv) {
+// → { code, stdout, timedOut, tooLarge }. Node kills the child both when it runs out of time and when it prints more than
+// maxBuffer: the two are told apart, an answer cut at the limit is not "cmux did not answer in time".
+export function execCmux(cmux, argv, { timeout = CMUX_TIMEOUT_MS, maxBuffer = 1024 * 1024 } = {}) {
   return new Promise((res) => {
-    execFile(cmux, argv, { timeout: CMUX_TIMEOUT_MS, env: childEnv(), maxBuffer: 1024 * 1024 }, (err, stdout) => {
+    execFile(cmux, argv, { timeout, env: childEnv(), maxBuffer }, (err, stdout) => {
       const code = err ? (typeof err.code === "number" ? err.code : -1) : 0;
-      res({ code, stdout: String(stdout ?? ""), timedOut: Boolean(err?.killed) });
+      const tooLarge = err?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      res({ code, stdout: String(stdout ?? ""), timedOut: Boolean(err?.killed) && !tooLarge, tooLarge });
     });
   });
+}
+
+// ---------- which tab holds a terminal device ----------
+// `cmux --json --id-format uuids tree --all` → windows[].workspaces[].panes[].surfaces[]: {id, type: "terminal", tty: "ttys004", …}.
+// → { surfaceId, workspaceId } of the single terminal tab whose tty is the asked one (the workspace is the one that holds
+// the tab) | { error }: no-tab — the tree is as expected and no tab holds this tty; tab-ambiguous — two or more tabs name
+// it (never guess which one gets the keys); cmux-bad-output — the answer is not the tree this bridge knows. Nothing else
+// of the tree is returned.
+// The shape is checked strictly, level by level: another cmux may rename a field or nest the tabs differently, and a tree
+// read loosely would then answer "no such tab" for a tab that is open. Anything unexpected is cmux-bad-output: not JSON,
+// a level that is not a list of objects, a tab without a type, terminal tabs none of which has a tty, ids that are not
+// UUIDs (--id-format was not honoured).
+export function surfaceByTty(stdout, tty) {
+  const bad = { error: "cmux-bad-output" };
+  let tree;
+  try {
+    tree = JSON.parse(stdout);
+  } catch {
+    return bad;
+  }
+  const obj = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  const name = (t) => (typeof t === "string" ? t.trim().replace(/^\/dev\//, "") : "");
+  const want = name(tty);
+  if (!want || !obj(tree) || !Array.isArray(tree.windows)) return bad;
+  const found = [];
+  let terminals = 0;
+  let named = 0;
+  for (const w of tree.windows) {
+    if (!obj(w) || !Array.isArray(w.workspaces)) return bad;
+    for (const ws of w.workspaces) {
+      if (!obj(ws) || !Array.isArray(ws.panes)) return bad;
+      for (const pane of ws.panes) {
+        if (!obj(pane) || !Array.isArray(pane.surfaces)) return bad;
+        for (const s of pane.surfaces) {
+          if (!obj(s) || typeof s.type !== "string") return bad;
+          if (s.type !== "terminal") continue;
+          terminals++;
+          const t = name(s.tty);
+          if (t) named++;
+          if (t === want) found.push({ surfaceId: s.id, workspaceId: ws.id });
+        }
+      }
+    }
+  }
+  if (found.length > 1) return { error: "tab-ambiguous" };
+  if (!found.length) return terminals > 0 && named === 0 ? bad : { error: "no-tab" };
+  const f = found[0];
+  if (typeof f.surfaceId !== "string" || typeof f.workspaceId !== "string" || !UUID_RE.test(f.surfaceId) || !UUID_RE.test(f.workspaceId)) return bad;
+  return f;
 }
 
 // ---------- Claude Code input field on screen ----------
@@ -192,21 +259,34 @@ export { analyzeScreen };
 const flags = (a) => ({ promptFound: a.promptFound, promptEmpty: a.promptEmpty, busy: a.busy });
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Execute an operation. → {ok, code, error?, workspaceId?, promptFound?, promptEmpty?, busy?}
+// Execute an operation. → {ok, code, error?, workspaceId?, surfaceId?, promptFound?, promptEmpty?, busy?}
 export async function runOp(op, { cmux, launchDir, exec = execCmux, now = Date.now(), clock = Date.now, settleMs = SETTLE_MS, sleep = pause } = {}) {
   if (typeof op?.expiresAt === "number" && now > op.expiresAt) return { ok: false, code: null, error: "expired" };
   const b = buildArgv(op, { launchDir });
   if (b.error) return { ok: false, code: null, error: b.error };
-  const fail = (r) => ({ ok: false, code: r.code, error: r.timedOut ? "cmux-timeout" : "cmux-failed" });
+  const fail = (r) => (r.late ? { ok: false, code: null, error: "deadline" } : { ok: false, code: r.code, error: r.tooLarge ? "cmux-output-too-large" : r.timedOut ? "cmux-timeout" : "cmux-failed" });
+  // One cmux command. With op.deadline: not started after it (late), and given no more time than is left until it.
+  const run = (argv) => {
+    if (typeof op.deadline !== "number") return exec(cmux, argv);
+    const left = op.deadline - clock();
+    if (left <= 0) return Promise.resolve({ code: -1, stdout: "", timedOut: false, tooLarge: false, late: true });
+    return exec(cmux, argv, { timeout: Math.max(1, Math.min(CMUX_TIMEOUT_MS, Math.floor(left))) });
+  };
   if (op.op === "read-screen") {
-    const r = await exec(cmux, b.argvs[0]);
+    const r = await run(b.argvs[0]);
     if (r.code !== 0) return fail(r);
     return { ok: true, code: 0, ...flags(analyzeScreen(r.stdout, op.lines ?? SCREEN_LINES_DEFAULT)) };
+  }
+  if (op.op === "find-surface") {
+    const r = await run(b.argvs[0]);
+    if (r.code !== 0) return fail(r);
+    const f = surfaceByTty(r.stdout, op.tty);
+    return f.error ? { ok: false, code: 0, error: f.error } : { ok: true, code: 0, surfaceId: f.surfaceId, workspaceId: f.workspaceId };
   }
   if (op.op === "send-text") {
     // the protocol itself (draft or hint, the line check before Enter, Claude Code's question) is typeLine
     const io = async (argv, text) => {
-      const r = await exec(cmux, argv);
+      const r = await run(argv);
       return r.code === 0 ? { ok: true, ...(text ? { text: r.stdout } : {}) } : fail(r);
     };
     const r = await typeLine(
@@ -218,8 +298,8 @@ export async function runOp(op, { cmux, launchDir, exec = execCmux, now = Date.n
   }
   let last = { code: 0, stdout: "" };
   for (const argv of b.argvs) {
-    last = await exec(cmux, argv);
-    if (last.code !== 0) return { ok: false, code: last.code, error: last.timedOut ? "cmux-timeout" : "cmux-failed" };
+    last = await run(argv);
+    if (last.code !== 0) return fail(last);
   }
   const out = { ok: true, code: 0 };
   if (op.op === "new-workspace") {

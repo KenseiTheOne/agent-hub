@@ -41,11 +41,12 @@ test("built-in plugins: metadata per contract, permissions with why, effects onl
     // spend has two actions — they only store the daily alert threshold and the chart range in its own PluginData
     if (id === "spend") assert.deepEqual(m.actions.map((a) => a.id), ["set-alert", "set-range"], id);
     else assert.deepEqual(m.actions, [], `${id}: read-only plugins have no actions`);
-    // the built-in claude-sessions also offers switching to the tab, interrupting and stopping a session; agents — the tab;
+    // the built-in claude-sessions also offers switching to the tab (by the tab id from the cmux file, or by the session id
+    // when that file doesn't list the session), interrupting and stopping a session; agents — the tab;
     // codex-sessions — only switching to the tab of a Codex session
     const allowed =
       id === "claude-sessions"
-        ? /^(open\.(url|file)|cmux\.focus|session\.(interrupt|stop))$/
+        ? /^(open\.(url|file)|cmux\.focus|session\.(focus|interrupt|stop))$/
         : id === "agents"
           ? /^cmux\.focus$/
           : id === "codex-sessions"
