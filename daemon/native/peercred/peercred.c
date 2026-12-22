@@ -6,6 +6,9 @@
 //   pidPath(pid)           → executable path (proc_pidpath) or null
 //   pidInfo(pid)           → { pid, ppid, pgid, uid, startSec, startUsec, comm, tty } or null (PROC_PIDTBSDINFO);
 //                            tty — whether the process has a controlling terminal (PROC_FLAG_CONTROLT and e_tdev)
+//   parentInfo(pid)        → { ppid, startSec } or null (sysctl KERN_PROC_PID). Works for a process of any user, unlike
+//                            pidInfo (proc_pidinfo answers nothing for another user's process, such as /usr/bin/login,
+//                            which runs as root between a terminal and its shell) — for walking up a process's ancestors
 //   procArgv(pid)          → argv array (KERN_PROCARGS2) or null. The process environment,
 //                            located in the same buffer after argv, is NOT parsed or returned.
 //   getXattr(path, name)   → xattr value string or null
@@ -123,6 +126,28 @@ static napi_value PidInfo(napi_env env, napi_callback_info info) {
   int tty = (bi.pbi_flags & PROC_FLAG_CONTROLT) && bi.e_tdev != (uint32_t)-1 && bi.e_tdev != 0;
   CHECK(napi_get_boolean(env, tty, &v));
   CHECK(napi_set_named_property(env, obj, "tty", v));
+  return obj;
+}
+
+static napi_value ParentInfo(napi_env env, napi_callback_info info) {
+  int32_t pid;
+  if (arg_int(env, info, &pid) != 0) {
+    napi_throw_type_error(env, NULL, "parentInfo(pid): pid must be an integer");
+    return NULL;
+  }
+  if (pid <= 0) return js_null(env);
+  struct kinfo_proc kp;
+  memset(&kp, 0, sizeof(kp));
+  size_t len = sizeof(kp);
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  // no such process: sysctl succeeds with len 0
+  if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len != sizeof(kp) || kp.kp_proc.p_pid != pid) return js_null(env);
+  napi_value obj, v;
+  CHECK(napi_create_object(env, &obj));
+  CHECK(napi_create_int32(env, (int32_t)kp.kp_eproc.e_ppid, &v));
+  CHECK(napi_set_named_property(env, obj, "ppid", v));
+  CHECK(napi_create_double(env, (double)kp.kp_proc.p_starttime.tv_sec, &v));
+  CHECK(napi_set_named_property(env, obj, "startSec", v));
   return obj;
 }
 
@@ -258,6 +283,7 @@ NAPI_MODULE_INIT() {
       {"peerUid", NULL, PeerUid, NULL, NULL, NULL, napi_enumerable, NULL},
       {"pidPath", NULL, PidPath, NULL, NULL, NULL, napi_enumerable, NULL},
       {"pidInfo", NULL, PidInfo, NULL, NULL, NULL, napi_enumerable, NULL},
+      {"parentInfo", NULL, ParentInfo, NULL, NULL, NULL, napi_enumerable, NULL},
       {"procArgv", NULL, ProcArgv, NULL, NULL, NULL, napi_enumerable, NULL},
       {"getXattr", NULL, GetXattr, NULL, NULL, NULL, napi_enumerable, NULL},
       {"codeInfo", NULL, CodeInfo, NULL, NULL, NULL, napi_enumerable, NULL},

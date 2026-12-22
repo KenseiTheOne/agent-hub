@@ -22,6 +22,8 @@ import { cleanup, tempHome, waitFor } from "./helpers.mjs";
 
 const CLAUDE = "/Users/u/.local/share/claude/versions/9.9.9";
 const START = 1792600000;
+// processes of another user (root): proc_pidinfo answers nothing for them
+const ROOT = /^\/usr\/(?:bin\/login|sbin\/sshd|libexec\/sshd-session)$/;
 const S_TMUX = "aaaaaaaa-1111-4111-8111-111111111111";
 const S_ITERM = "bbbbbbbb-2222-4222-8222-222222222222";
 const S_TERM = "cccccccc-3333-4333-8333-333333333333";
@@ -69,7 +71,10 @@ function fakeSys(procs) {
     peerPid: () => null,
     peerUid: () => 501,
     pidPath: (pid) => procs[pid]?.path ?? null,
-    pidInfo: (pid) => (procs[pid] ? { pid, ppid: procs[pid].ppid ?? 1, uid: 501, startSec: procs[pid].start ?? START, startUsec: 0, tty: procs[pid].isTty === true } : null),
+    // like proc_pidinfo: nothing for another user's process (login and sshd run as root)
+    pidInfo: (pid) => (procs[pid] && !ROOT.test(procs[pid].path) ? { pid, ppid: procs[pid].ppid ?? 1, uid: 501, startSec: procs[pid].start ?? START, startUsec: 0, tty: procs[pid].isTty === true } : null),
+    // like sysctl KERN_PROC_PID: parent and start time of a process of any user
+    parentInfo: (pid) => (procs[pid] ? { ppid: procs[pid].ppid ?? 1, startSec: procs[pid].start ?? START } : null),
     procArgv: (pid) => procs[pid]?.argv ?? null,
     codesignVerify: async (path, req) => path === CLAUDE && req.includes("com.anthropic.claude-code"),
     fileId: (p) => `${p}|${JSON.stringify(procs)}`,
@@ -85,7 +90,7 @@ function factsOf(procs, exec = refuseExec, extra = {}) {
   const sys = fakeSys(procs);
   return {
     processInfo: sys.pidInfo,
-    processPath: sys.pidPath,
+    processPath: sys.pidPath, processParent: sys.parentInfo,
     processArgv: sys.procArgv,
     processTty: sys.ttyName,
     terminalExec: exec,

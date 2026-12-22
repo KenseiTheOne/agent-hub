@@ -195,6 +195,17 @@ test("real codesign: /bin/sleep — has an Apple signature, but it's not Claude 
   }
 });
 
+test("real parentInfo: the parent of a process of any user, including root (pidInfo answers nothing for those)", { skip: onlyDarwin("the peercred addon") || (!native && "no peercred addon") }, () => {
+  const sys = defaultSys();
+  const me = sys.parentInfo(process.pid);
+  assert.equal(me.ppid, process.ppid);
+  assert.equal(me.startSec, sys.pidInfo(process.pid).startSec);
+  // launchd runs as root: the walk up from a terminal tab passes /usr/bin/login, root too
+  assert.equal(sys.parentInfo(1)?.ppid, 0);
+  assert.equal(sys.parentInfo(999_999), null);
+  assert.equal(sys.parentInfo(0), null);
+});
+
 test("unverified session label: a binary removed by an update is not a \"forgery\"", async () => {
   const { sessionLabel } = await import("../lib/core.mjs");
   assert.equal(sessionLabel("signature"), "подпись не подтверждена");

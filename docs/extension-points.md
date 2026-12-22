@@ -356,7 +356,9 @@ Other hosts (Ghostty, kitty, WezTerm, Alacritty, Warp, VS Code) stop the ancesto
 session has no tab (`terminal: null`).
 
 Detection (`_proc.mjs`) reads only the process table — parent, executable path (`proc_pidpath`), start time — through the
-core facts `processInfo`, `processPath`, `processArgv`; no command runs, and the process environment (`TERM_PROGRAM`,
+core facts `processInfo`, `processPath`, `processArgv`, and `processParent` (`{ppid, startSec}` through `sysctl`, for a
+process of any user: `processInfo` answers nothing for another user's process, and the `/usr/bin/login` between a
+terminal and the shell of its tab runs as root); no command runs, and the process environment (`TERM_PROGRAM`,
 `TMUX`) is not read. The controlling terminal (`processTty`, `ps -o tty=`; `processTtyAsync` — the same as a `Promise`,
 `ps` does not stop the daemon's event loop, the built-in adapters use it) is asked only when an operation runs. Tools run
 through the `terminalExec` fact (`Core` option `terminalExec`): a test hub without a double gets `refuseExec`
@@ -449,7 +451,7 @@ The module contracts are exactly those of the built-in modules, `ctx` included. 
   URL). So an extension is **one self-contained file**: `import` of `node:*` built-ins works, relative imports don't
   (`import-failed`); hub helpers come through `ctx` (`ctx.t`, `ctx.exec`, `ctx.facts`, …) for services, routes and
   primitives. **A terminal adapter has no `ctx`**: its functions get only `facts` (the process facts `processInfo`,
-  `processPath`, `processArgv`, `processTty` and its `Promise` form `processTtyAsync`, the `terminalExec` runner, the
+  `processParent`, `processPath`, `processArgv`, `processTty` and its `Promise` form `processTtyAsync`, the `terminalExec` runner, the
   session registry). The helpers the built-in
   adapters share — `daemon/lib/terminals/_exec.mjs` (`LAUNCH_SH`, `shQuote`), `_proc.mjs` (`hostOf`, `ttyOf`),
   `_screen.mjs` (`analyzeScreen`, `typeLine`) — are not part of it: copy what you need into your file. Importing hub

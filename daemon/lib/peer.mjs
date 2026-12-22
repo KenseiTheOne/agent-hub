@@ -169,6 +169,8 @@ export function defaultSys() {
     peerUid: (fd) => n?.peerUid(fd) ?? null,
     pidPath: (pid) => n?.pidPath(pid) ?? null,
     pidInfo: (pid) => n?.pidInfo(pid) ?? null,
+    // parent and start time of a process of any user (an addon built before it lacks the function — null)
+    parentInfo: (pid) => (typeof n?.parentInfo === "function" ? (n.parentInfo(pid) ?? null) : null),
     procArgv: (pid) => n?.procArgv(pid) ?? null,
     codeInfo: n?.codeInfo ? (pid) => n.codeInfo(pid) ?? null : null,
     codesignVerify,

@@ -1,7 +1,8 @@
 // Which terminal a Claude Code process runs in — by the executables of its ancestors (the terminal layer, lib/terminals/).
 // The file starts with `_`: it is a helper of the layer, not an adapter.
 //
-// Only the process table is read (native pidInfo and proc_pidpath via the core facts processInfo and processPath): no
+// Only the process table is read (native pidInfo, parentInfo and proc_pidpath via the core facts processInfo, processParent
+// and processPath): no
 // command is run and no terminal is asked, so detection is cheap enough for every /state. The nearest known host wins:
 //   claude → zsh → tmux (server)                 → tmux
 //   claude → zsh → login → iTermServer-… | iTerm2 → iterm2
@@ -39,8 +40,23 @@ export function hostOfPath(path) {
   return null;
 }
 
+// An ancestor's parent: processInfo answers only for processes of the hub's own user, and every tab of cmux, iTerm2 and
+// Terminal.app runs its shell under /usr/bin/login, which runs as root — so the walk would stop there and never reach the
+// terminal. processParent (sysctl, any user) is asked when processInfo has no answer.
+function ancestorOf(pid, facts) {
+  for (const f of [facts.processInfo, facts.processParent]) {
+    if (typeof f !== "function") continue;
+    try {
+      const v = f(pid);
+      if (v) return v;
+    } catch {}
+  }
+  return null;
+}
+
 // The nearest terminal host among the ancestors of pid. → { id, pid, path } | null.
-// facts: processInfo(pid) → {ppid, startSec} | null, processPath(pid) → string | null.
+// facts: processInfo(pid) → {ppid, startSec} | null, processPath(pid) → string | null, processParent(pid) → {ppid, startSec}
+// | null (optional: for ancestors of another user).
 export function hostOf(pid, facts, { now = Date.now() } = {}) {
   if (!Number.isInteger(pid) || pid <= 1 || typeof facts?.processInfo !== "function" || typeof facts?.processPath !== "function") return null;
   let info = null;
@@ -65,11 +81,7 @@ export function hostOf(pid, facts, { now = Date.now() } = {}) {
       host = { id, pid: ppid, path };
       break;
     }
-    try {
-      cur = facts.processInfo(ppid);
-    } catch {
-      cur = null;
-    }
+    cur = ancestorOf(ppid, facts);
   }
   if (cache.size > 256) cache.clear();
   cache.set(key, { at: now, host });

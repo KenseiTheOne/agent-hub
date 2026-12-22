@@ -58,6 +58,9 @@ export class CoreSessions {
       // The terminal layer (lib/terminals/_proc.mjs): parent and start time, argv (the tmux server's socket flags) and the
       // controlling terminal of a process — to find which terminal a session runs in and its tab.
       processInfo: (pid) => (Number.isInteger(pid) && pid > 0 ? (core.peer?.sys?.pidInfo?.(pid) ?? null) : null),
+      // parent and start time of a process of any user ({ppid, startSec} | null): processInfo answers nothing for another
+      // user's process, and /usr/bin/login (root) stands between a terminal and the shell of its tab
+      processParent: (pid) => (Number.isInteger(pid) && pid > 0 ? (core.peer?.sys?.parentInfo?.(pid) ?? null) : null),
       processArgv: (pid) => (Number.isInteger(pid) && pid > 0 ? (core.peer?.sys?.procArgv?.(pid) ?? null) : null),
       processTty: (pid) => (Number.isInteger(pid) && pid > 0 ? (core.peer?.sys?.ttyName?.(pid) ?? null) : null),
       // the same answer as a Promise: ps runs off the event loop (the built-in adapters ask this one)

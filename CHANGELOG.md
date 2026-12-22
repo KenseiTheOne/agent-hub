@@ -4,6 +4,20 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.19 — 2026-12-22
+
+### Fixed
+
+- **A cmux session left idle for a week is reachable — for real this time.** The 0.1.18 fallback finds the tab by the
+  terminal of the Claude Code process when cmux's file no longer lists the session, but first checks that cmux is the
+  nearest terminal among the process's ancestors. That walk read each ancestor with `proc_pidinfo`, which answers
+  nothing for another user's process — and every cmux tab runs its shell under `/usr/bin/login`, which runs as root.
+  The walk stopped there, the session counted as "not in a terminal", and `/effort`, `/model`, "Go to tab" and Esc
+  still answered `no-tab`. The walk now reads an ancestor's parent with `sysctl` when `proc_pidinfo` has no answer
+  (a new `parentInfo` in the native addon, the `processParent` core fact; nothing else is read for those processes).
+  The same walk recognizes iTerm2 and Terminal.app tabs, which pass `/usr/bin/login` too. The test process tables now
+  answer the way macOS does for root processes.
+
 ## 0.1.18 — 2026-12-11
 
 ### Added
