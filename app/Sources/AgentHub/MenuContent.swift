@@ -328,21 +328,26 @@ struct PopoverView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: Self.tabHeight * min(CGFloat(tabs.count), 7.5))
-            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
-            Button { router.open(.sessions) } label: {
-                HStack(spacing: 6) {
-                    Text(tr("Открыть в панели", "Open in panel")).font(.system(size: 12, weight: .medium))
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.white.opacity(0.7))
-                .padding(.horizontal, 10).frame(height: 28)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            openInPanel(.sessions)
         }
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.22)))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// The last line of every expanded row: the way to the plugin's section in the panel.
+    @ViewBuilder private func openInPanel(_ section: PanelSection) -> some View {
+        Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+        Button { router.open(section) } label: {
+            HStack(spacing: 6) {
+                Text(tr("Открыть в панели", "Open in panel")).font(.system(size: 12, weight: .medium))
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white.opacity(0.7))
+            .padding(.horizontal, 10).frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverRowStyle())
     }
 
     private static let tabHeight: CGFloat = 26
@@ -375,6 +380,15 @@ struct PopoverView: View {
     }
 
     private func summary(_ p: PluginState) -> some View {
+        VStack(spacing: 0) {
+            summaryText(p)
+            openInPanel(.plugin(p.id))
+        }
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.22)))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func summaryText(_ p: PluginState) -> some View {
         let offers = Self.headerOffers(p)
         return VStack(alignment: .leading, spacing: 8) {
             Button { router.open(.plugin(p.id)) } label: {
@@ -405,9 +419,8 @@ struct PopoverView: View {
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.22)))
     }
 
     // MARK: "Needs you" (the prototype called it "You're needed")

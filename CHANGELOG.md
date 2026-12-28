@@ -4,6 +4,13 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.21 — 2026-12-28
+
+### Fixed
+
+- **Every row in the popover shows the way to its section.** An expanded row now ends with "Open in panel". Before,
+  only "Sessions" had that line; for the other plugins a click on the card's text did the same, but nothing said so.
+
 ## 0.1.20 — 2026-12-28
 
 ### Added
