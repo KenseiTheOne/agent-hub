@@ -86,8 +86,7 @@ struct PopoverView: View {
 
     let store: HubStore
     let router: PanelRouter
-    private let openStore = State<String?>(initialValue: LaunchOptions.current.openTile)
-    private var openTile: String? { get { openStore.wrappedValue } nonmutating set { openStore.wrappedValue = newValue } }
+    private var openTile: String? { get { router.openTile } nonmutating set { router.openTile = newValue } }
     // the same key as HubUpdatePopoverLine: whether there's a hub update row (for the "Updates" heading)
     private let hubDoneAck = AppStorage(wrappedValue: "", HubDefaults.key("hubUpdateDoneAck", socketPath: HubPaths.socketPath()))
 
@@ -315,7 +314,67 @@ struct PopoverView: View {
         Array(p.header.filter { !$0.separator }.compactMap { it in it.offer.map { (it, $0) } }.prefix(3))
     }
 
-    private func detail(_ p: PluginState) -> some View {
+    @ViewBuilder private func detail(_ p: PluginState) -> some View {
+        let tabs = p.id == NotifyTarget.sessionsPlugin && p.status != .error ? store.sessionTabs : []
+        if tabs.isEmpty { summary(p) } else { sessionTabs(tabs) }
+    }
+
+    /// The open sessions under the "Sessions" row: a click goes to the session's terminal tab.
+    private func sessionTabs(_ tabs: [SessionTab]) -> some View {
+        VStack(spacing: 0) {
+            // the half row at the bottom shows that the list goes on
+            ScrollView(.vertical) {
+                VStack(spacing: 0) { ForEach(tabs) { sessionTab($0) } }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: Self.tabHeight * min(CGFloat(tabs.count), 7.5))
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+            Button { router.open(.sessions) } label: {
+                HStack(spacing: 6) {
+                    Text(tr("Открыть в панели", "Open in panel")).font(.system(size: 12, weight: .medium))
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(.horizontal, 10).frame(height: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.22)))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private static let tabHeight: CGFloat = 26
+
+    private func sessionTab(_ t: SessionTab) -> some View {
+        let titleFont = Font.system(size: 12.5)
+        let help = t.block.map { BridgeText.help($0, primitive: "session.focus", store) }
+            ?? (t.focus == nil ? tr("Хаб не нашёл вкладку этой сессии — открыть «Сессии» в панели", "The hub didn't find this session's tab — open Sessions in the panel")
+                               : FocusText.action)
+        return Button {
+            guard let req = t.focus, !req.args.isEmpty else { return router.open(.sessions) }
+            router.closePopover()
+            Task { await store.perform(id: req.primitive, args: req.args, label: FocusText.action) }
+        } label: {
+            HStack(spacing: 8) {
+                SessionGlyph(status: t.status, question: t.question, size: 13)
+                Text(t.title).font(titleFont).lineLimit(1).truncationMode(.tail).reportsTruncation(t.title, font: titleFont)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(t.note).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).fixedSize()
+                Image(systemName: "arrow.up.forward.app").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.7))
+                    .opacity(t.focus == nil ? 0 : 1)
+            }
+            .opacity(t.focus == nil ? 0.55 : 1)
+            .padding(.horizontal, 10).frame(height: Self.tabHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverRowStyle())
+        .hoverHelp(help)
+        .accessibilityLabel("\(t.title), \(t.note)")
+    }
+
+    private func summary(_ p: PluginState) -> some View {
         let offers = Self.headerOffers(p)
         return VStack(alignment: .leading, spacing: 8) {
             Button { router.open(.plugin(p.id)) } label: {
@@ -550,6 +609,25 @@ struct PopoverView: View {
     }
 }
 
+/// A list row that lights up under the pointer.
+struct HoverRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
+
+    private struct Row: View {
+        let configuration: Configuration
+        // State without the macro: see the note in MenuBarLabel
+        private let overStore = State(initialValue: false)
+
+        init(configuration: Configuration) { self.configuration = configuration }
+
+        var body: some View {
+            configuration.label
+                .background(Color.white.opacity(configuration.isPressed ? 0.16 : overStore.wrappedValue ? 0.09 : 0))
+                .onHover { overStore.wrappedValue = $0 }
+        }
+    }
+}
+
 /// "Restart hub" next to "Pause hub": one for the popover and the panel; nothing when this build can't restart the hub.
 struct RestartHubButton: View {
     let store: HubStore
@@ -720,6 +798,7 @@ struct PanelChrome: NSViewRepresentable {
         let v = FrameAutosaveGuard()
         DispatchQueue.main.async {
             guard let w = v.window else { return }
+            DockPresence.watch(w)
             w.isOpaque = false
             w.backgroundColor = .clear
             w.hasShadow = true

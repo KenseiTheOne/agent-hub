@@ -130,9 +130,7 @@ struct SessionsView: View {
     }
 
     private var filtered: [SessionInfo] {
-        let order = ["waiting": 0, "busy": 1, "idle": 2]
-        let all = store.sessions.sorted { (order[$0.status ?? ""] ?? 3, $0.displayName) < (order[$1.status ?? ""] ?? 3, $1.displayName) }
-        return SearchFilter.apply(all, query: search) { [$0.displayName, $0.cwd] }
+        SearchFilter.apply(SessionInfo.byAttention(store.sessions), query: search) { [$0.displayName, $0.cwd] }
     }
 }
 
@@ -178,6 +176,23 @@ struct ExternalSessionRow: View {
     }
 }
 
+/// A session's state as a glyph: waiting, working, idle — the same in the panel's rows and in the popover list.
+struct SessionGlyph: View {
+    let status: String?
+    var question = false
+    var size: CGFloat = 20
+
+    var body: some View {
+        switch status {
+        case "waiting": StatusGlyph(status: .wait, size: size, question: question)
+        case "busy": StatusGlyph(status: .ok, size: size)
+        default:
+            ZStack { Circle().fill(Color.gray); Image(systemName: "minus").font(.system(size: size / 2, weight: .heavy)).foregroundStyle(.white) }
+                .frame(width: size, height: size)
+        }
+    }
+}
+
 struct SessionRow: View {
     let store: HubStore
     let session: SessionInfo
@@ -192,7 +207,7 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            glyph
+            SessionGlyph(status: session.status, question: question)
             VStack(alignment: .leading, spacing: 1) {
                 Text(session.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text([session.stateLabel, terminal?.label, session.cwd].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
@@ -266,15 +281,6 @@ struct SessionRow: View {
     private var age: String {
         guard session.isWaiting, let a = store.visibleCards.first(where: { $0.sessionId == session.sessionId })?.age else { return "" }
         return Fmt.duration(a)
-    }
-
-    @ViewBuilder private var glyph: some View {
-        switch session.status {
-        case "waiting": StatusGlyph(status: .wait, size: 20, question: question)
-        case "busy": StatusGlyph(status: .ok, size: 20)
-        default:
-            ZStack { Circle().fill(Color.gray); Image(systemName: "minus").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white) }.frame(width: 20, height: 20)
-        }
     }
 
     /// Go to tab: `session.focus` by the core's "tab found" flag. A demo session (screenshots) — a button for

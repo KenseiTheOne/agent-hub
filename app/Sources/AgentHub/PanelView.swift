@@ -26,6 +26,18 @@ enum PanelSection: Hashable {
         return self
     }
 
+    /// The `--panel-section` spelling, also how the last section is remembered.
+    var argument: String {
+        switch self {
+        case .sessions: return "sessions"
+        case .plugin(let id): return "plugin:\(id)"
+        case .launch: return "launch"
+        case .manager: return "manager"
+        case .journal: return "journal"
+        case .settings: return "settings"
+        }
+    }
+
     /// From the `--panel-section` argument.
     init?(argument v: String) {
         switch v {
@@ -68,7 +80,7 @@ struct PanelView: View {
     let router: PanelRouter
     // @State in the macOS 27 SDK is a macro whose plugin (SwiftUIMacros) ships only with Xcode, not with the CLT.
     // So State storage is declared explicitly: the same property wrapper, without the macro.
-    private let selectionStore = State<PanelSection>(initialValue: AppModel.shared.router.section.map { $0 == .launch ? .sessions : $0.resolved } ?? .sessions)
+    private let selectionStore = State<PanelSection>(initialValue: AppModel.shared.router.section.map { $0 == .launch ? .sessions : $0.resolved } ?? AppModel.shared.router.lastSection?.resolved ?? .sessions)
     private var selection: PanelSection { get { selectionStore.wrappedValue } nonmutating set { selectionStore.wrappedValue = newValue } }
     private let launchStore = State(initialValue: AppModel.shared.router.section == .launch)
     private var launching: Bool { get { launchStore.wrappedValue } nonmutating set { launchStore.wrappedValue = newValue } }
@@ -105,12 +117,16 @@ struct PanelView: View {
             LaunchSessionView(store: store, close: { launching = false })
         }
         .onChange(of: selection) { _, new in
+            router.lastSection = new
             store.journalVisible = (new == .journal)
             store.managerVisible = (new == .manager)
         }
         .onChange(of: router.section) { _, new in open(new) }
         .onAppear {
             open(router.section)
+            // the remembered page of a plugin that is gone since
+            if case .plugin(let id) = selection, store.state != nil, store.plugin(id) == nil { selection = .sessions }
+            router.lastSection = selection
             store.journalVisible = (selection == .journal)
             store.managerVisible = (selection == .manager)
         }

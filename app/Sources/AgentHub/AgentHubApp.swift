@@ -127,6 +127,8 @@ final class PanelRouter {
     var section: PanelSection?
     /// Which Settings card to scroll to on open (`SettingsView.Anchor`); cleared once scrolled.
     var settingsFocus: String?
+    /// The popover row that is expanded; kept here so that it is still expanded the next time the popover opens.
+    var openTile: String? = LaunchOptions.current.openTile
     /// The openWindow action from the scene (only a SwiftUI view can provide it); the popover and notifications call through it.
     @ObservationIgnored var openWindowAction: OpenWindowAction?
     /// The MenuBarExtra popover window (.window style), to close it before opening another window.
@@ -135,9 +137,25 @@ final class PanelRouter {
     func open(_ section: PanelSection?) {
         closePopover()
         if let section { self.section = section }
+        DockPresence.show()
         openWindowAction?(id: PanelWindow.id)
+        if let w = DockPresence.panel, w.isMiniaturized { w.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    /// The section the panel was last on, for the next time it opens (also after the app restarts). Snapshots start from
+    /// Sessions and leave the memory alone.
+    var lastSection: PanelSection? {
+        get {
+            guard !QuitPolicy.isDiagnostic(arguments: CommandLine.arguments) else { return nil }
+            return UserDefaults.standard.string(forKey: Self.sectionKey).flatMap(PanelSection.init(argument:))
+        }
+        set {
+            guard !QuitPolicy.isDiagnostic(arguments: CommandLine.arguments) else { return }
+            UserDefaults.standard.set(newValue?.argument, forKey: Self.sectionKey)
+        }
+    }
+    private static let sectionKey = HubDefaults.key("panelSection", socketPath: HubPaths.socketPath())
 
     /// Close the menu bar popover if it is open. It closes the same way as a click on the icon
     /// (the NSStatusItem button), so SwiftUI knows the popover is closed and the next click opens it again.
@@ -646,7 +664,7 @@ final class AppModel {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // LSUIElement: no Dock icon; the panel opens from the popover
+        // LSUIElement: no Dock icon until the panel opens (`DockPresence`)
         NSApp.setActivationPolicy(.accessory)
     }
 
@@ -672,6 +690,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater
+        }
+    }
+
+    /// A click on the Dock icon brings the open panel back, minimized too. With the panel closed nothing changes: the
+    /// daemon also launches the app, and that must not open a window.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            guard let w = DockPresence.panel, w.isVisible || w.isMiniaturized else { return true }
+            AppModel.shared.router.open(nil)
+            return false
         }
     }
 

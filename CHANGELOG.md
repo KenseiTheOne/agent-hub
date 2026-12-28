@@ -4,6 +4,16 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.20 — 2026-12-28
+
+### Added
+
+- **The panel no longer gets lost behind other windows.** While it is open, the hub is in the Dock and in ⌘Tab: switch
+  back to it like to any window, or minimize it. Close the panel and the hub is only in the menu bar again. The panel
+  also opens on the section it was last on, after a restart of the hub too.
+- **Terminal tabs right from the menu bar.** The "Sessions" row in the popover expands into the list of open sessions,
+  the waiting ones first; a click goes to the session's terminal tab. The popover remembers which row was expanded.
+
 ## 0.1.19 — 2026-12-22
 
 ### Fixed
