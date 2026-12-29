@@ -38,18 +38,19 @@ test("built-in plugins: metadata per contract, permissions with why, effects onl
     const m = pm.meta;
     assert.ok(m.title && m.version && m.desc, id);
     assert.ok(m.platforms.includes("macos"), id);
-    // spend has two actions — they only store the daily alert threshold and the chart range in its own PluginData
-    if (id === "spend") assert.deepEqual(m.actions.map((a) => a.id), ["set-alert", "set-range"], id);
+    // spend has three actions — they only store the daily alert threshold, the chart range and the "who spends" window in
+    // its own PluginData
+    if (id === "spend") assert.deepEqual(m.actions.map((a) => a.id), ["set-alert", "set-range", "set-window"], id);
     else assert.deepEqual(m.actions, [], `${id}: read-only plugins have no actions`);
     // the built-in claude-sessions also offers switching to the tab (by the tab id from the cmux file, or by the session id
     // when that file doesn't list the session), interrupting and stopping a session; agents — the tab;
-    // codex-sessions — only switching to the tab of a Codex session
+    // codex-sessions — only switching to the tab of a Codex session; spend — to the tab of a session that spends
     const allowed =
       id === "claude-sessions"
         ? /^(open\.(url|file)|cmux\.focus|session\.(focus|interrupt|stop))$/
         : id === "agents"
           ? /^cmux\.focus$/
-          : id === "codex-sessions"
+          : id === "codex-sessions" || id === "spend"
             ? /^session\.focus$/
             : /^open\.(url|file)$/;
     for (const e of m.effects) assert.match(e, allowed, id);
@@ -59,11 +60,14 @@ test("built-in plugins: metadata per contract, permissions with why, effects onl
     assert.deepEqual(m.fsWrite, [], `${id}: plugins only read`);
     assert.deepEqual(m.net, [], `${id}: no network`);
     // no conversations, no keys (agents is built in and not part of the registry: workflow metadata lives in
-    // ~/.claude/projects, but only results, usage and requestId are read; spend — only usage, model, time and ids)
+    // ~/.claude/projects, but only results, usage and requestId are read; spend — only usage, model, time and ids,
+    // and the folder and start time for a session's label)
     // claude-sessions reads only the last turn's effort fields from the session transcript (file tail, no text)
     for (const entry of m.fsRead) {
       const what = splitWhy(entry).what;
       if (id === "claude-sessions" && what === "~/.claude/projects/*/<sessionId>.jsonl") continue;
+      // and the modification times of its subagents' files (never opened — plugins-claude-sessions.test.mjs)
+      if (id === "claude-sessions" && what === "~/.claude/projects/*/<sessionId>/subagents/**/*.jsonl") continue;
       assert.doesNotMatch(what, id === "agents" || id === "spend" ? /workstream\.jsonl|\.key$|\.env|auth\.json/ : /\.claude\/projects|workstream\.jsonl|\.key$|\.env|auth\.json/, id);
     }
   }

@@ -9,12 +9,13 @@ mechanics were checked with Claude Code hook experiments at stage 0 and with Cod
 | Part | File |
 |---|---|
 | Hook (type `command`) | `hook/agenthub-hook` (Node, CommonJS, no dependencies); copy — `claude-plugin/hook/agenthub-hook` |
-| Plugin `agent-hub` (Claude Code and Codex) | `claude-plugin/` (`.claude-plugin/plugin.json`, `hooks/hooks.json`) — **installed by the user**, see [`claude-plugin/README.md`](../claude-plugin/README.md) |
+| Plugin `agent-hub` (Claude Code and Codex) | `claude-plugin/` (`.claude-plugin/plugin.json`, `hooks/hooks.json`) — installed by the hub on the user's press ("[Connecting the hook](#connecting-the-hook)") or by the user with the same commands, see [`claude-plugin/README.md`](../claude-plugin/README.md) |
 | Daemon service | `daemon/lib/services/hook.mjs` — the `POST /hook` handler via `ctx.onHook` |
 | Logic | `daemon/lib/hook/cards.mjs` — registry of interactive sessions, cards, limits |
 | Agent table | `daemon/lib/hook/agents.mjs` — what differs between Claude Code and Codex (signature, session proof, interactivity, answers) |
 | Routes for the app | `daemon/lib/routes/hook.mjs` — `GET /hook/cards`, `GET /hook/cards/:id`, `GET /hook/status` |
 | Primitive | `daemon/lib/primitives/session.respond.mjs` |
+| Connecting | `daemon/lib/hook/setup.mjs`, service `daemon/lib/services/hook-setup.mjs`, primitives `hook.connect` / `hook.disconnect` |
 
 ## Request path
 
@@ -213,11 +214,60 @@ questions — never.
 - `GET /state` contains no cards; `GET /hook/cards` + SSE is enough for the app.
 - `GET /state` → `hook: {installed, lastEventAt, reason?, installCommand}` — whether a verified hook event has ever reached this hub
   and when the last one did (`daemon/lib/hook/seen.mjs`, kept in `<home>/hook-seen.json`). The core records it for
-  every event that reaches `core.handleHook`, with or without the hook service and during a hub pause. It is the only
-  sign of an installed hook the hub has: it does not read Claude Code's settings. `installed: false` comes with
+  every event that reaches `core.handleHook`, with or without the hook service and during a hub pause. The hub
+  does not read Claude Code's settings; what a press of "Connect" did is separate — `hookSetup`, below. `installed: false` comes with
   `reason: "no-events"` — see [`api.md`](api.md), `GET /state`. `installCommand` is the permanent install of
   [`claude-plugin/README.md`](../claude-plugin/README.md) as one line (`HOOK_INSTALL_COMMAND`; a test keeps the two in
   step), for a client to show.
+
+## Connecting the hook
+
+Until 2026-12-29 the hub only showed the command. Now the panel row and Settings → Hub service have "Connect Claude Code" /
+"Connect Codex" (and "Disconnect"); copying the command stays as the other way.
+
+**Who and how.** Only a human in the pinned app: the primitives `hook.connect` and `hook.disconnect` (`agent`: `claude` |
+`codex`) have the level `confirm` and are app only, so the core first answers 428 with the text to show — the commands, the
+files they change, when it starts to work — and runs nothing without the token. A plugin can neither offer the button nor
+press it (built-in ones included). While the hub is paused — 423.
+
+**What is run.** The agent's own CLI, with fixed arguments and without a shell; the hub never edits `~/.claude` or `~/.codex`
+itself:
+
+| | connect | disconnect | what the CLI changes |
+|---|---|---|---|
+| Claude Code | `claude plugin marketplace add KenseiTheOne/agent-hub`, `claude plugin install agent-hub@agent-hub` | `claude plugin uninstall agent-hub@agent-hub`, `claude plugin marketplace remove agent-hub` | `~/.claude/plugins`, `~/.claude/settings.json` |
+| Codex | `codex plugin marketplace add KenseiTheOne/agent-hub`, `codex plugin add agent-hub@agent-hub` | `codex plugin remove agent-hub@agent-hub`, `codex plugin marketplace remove agent-hub` | `~/.codex/config.toml`, `~/.codex/plugins`, `~/.codex/.tmp/marketplaces` |
+
+The program is looked for as the built-in plugins do: the standard `PATH` (`~/.local/bin`, Homebrew, the system folders), for
+Codex also `Codex.app`. Not there (a CLI installed under nvm, for example) — no button, only the command. As part of a press,
+before and after, `plugin list --json` is asked: a plugin that is already there and on is a success (`already-installed`),
+and an install that exits with 0 but does not show up in the list is a failure (`not-confirmed`). An already configured
+folder other than the default one (`claudeHome`, `codexHome` in `config.json`) is passed as `CLAUDE_CONFIG_DIR` /
+`CODEX_HOME`. Limits: 5 min per command (`services.hook-setup.stepTimeoutMs`; the CLI clones the repository), 20 s for
+`plugin list` (`listTimeoutMs`), then the whole process group is ended; one operation per agent at a time.
+
+**The marketplace is GitHub, not the installed hub's folder.** Checked with Claude Code 2.1.358 and Codex 0.177.1 on
+temporary config folders. Codex resolves a local path when it is added: `Versions/current/src` is stored as
+`Versions/<label>/src`, and once the hub prunes that version `codex plugin list` fails with "marketplace root does not
+contain a supported manifest". Claude Code keeps the path and loads the plugin in place, but a marketplace added from one
+source refuses the other ("its source doesn't match…"), so people who ran the documented GitHub command could not press the
+button; and once the hub is removed the plugin fails to load. A GitHub install is a copy in the agent's own cache and
+depends on neither the hub's version nor its folder, for the git and the Homebrew layout alike. The price: it needs the network once,
+and the hook stays at the version it was installed with until `claude plugin update agent-hub@agent-hub`.
+
+**State.** `/state.hookSetup` and the `hook.setup` event ([`api.md`](api.md)): per agent — whether the CLI is found, what is
+running, how the last press ended, and a status: `unknown`, `connected` (installed, no event yet: start a new session or run
+`/reload-plugins`), `active` (events come), `disconnected`. After disconnecting, open sessions keep the hook until they end;
+their events do not bring the status back, the start of a new session with the hook does. Failures are codes, never the
+CLI's output: `network`, `timeout`, `conflict` (the marketplace `agent-hub` is already added from another source), `old-cli`,
+`no-git`, `permission`, `paused` (the hub was paused between the commands), `not-confirmed`, `failed`. The journal
+(`hook-setup-start`, `hook-setup`) also has the step, the exit code and the line with the error, paths removed.
+
+**Codex asks for itself.** After the install Codex shows "Hooks need review" on its next start. The hub says so before and
+after the press; it does not and cannot trust the hooks for the user.
+
+A test hub (`AGENTHUB_HOME`) runs only doubles from `AGENTHUB_TEST_BIN_DIR`, and only when the agent's folder is not the
+real `~/.claude` / `~/.codex` (`AGENTHUB_CLAUDE_HOME`, `AGENTHUB_CODEX_HOME`): a stand cannot change the user's agents.
 
 ## Codex CLI
 
@@ -228,6 +278,8 @@ thread as its parent.
 
 ### Install
 
+"Connect Codex" in the hub ("[Connecting the hook](#connecting-the-hook)"), or by hand:
+
 ```sh
 codex plugin marketplace add KenseiTheOne/agent-hub     # or a local clone: ~/path/to/agent-hub
 codex plugin add agent-hub@agent-hub
@@ -237,7 +289,8 @@ The plugin lands in `~/.codex/plugins/cache/agent-hub/agent-hub/<version>/` (alr
 step:** Codex runs a plugin's hooks only after the user trusts them — the next `codex` start shows "Hooks need review"
 (review / trust all / continue without). Codex keeps the hash of the trusted hook configuration in
 `~/.codex/config.toml` (`[hooks.state]`); a plugin update that changes `hooks.json` changes the hash and Codex asks
-again. Until then the hooks do not run and Codex works as without the hub. The hub never writes Codex settings.
+again. Until then the hooks do not run and Codex works as without the hub. The hub never writes Codex settings itself and never trusts the
+hooks for the user.
 
 `hooks.json` is shared by both agents: `PermissionRequest` (timeout 125 s), `SessionStart`, `UserPromptSubmit`,
 `SessionEnd` and `Stop` (async). Codex runs `SessionEnd` synchronously whatever the file says and clamps it to 3 s

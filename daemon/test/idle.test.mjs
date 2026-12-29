@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { MAX_MARKS, MAX_PHRASE, MAX_PHRASES, cleanPhrase, parseOutput } from "../lib/output.mjs";
-import { STALE_MIN_MS, STREAM_STALE_MS, WARMUP_MS, computeIdle, sessionName, staleAt } from "../lib/idle.mjs";
+import { STALE_MIN_MS, STREAM_STALE_MS, WARMUP_MS, computeIdle as compute, sessionName, staleAt } from "../lib/idle.mjs";
 import { cleanup, req, startHub, tempHome, waitFor, writePlugin } from "./helpers.mjs";
 
 // ---------- contract: activity= / needsOn= ----------
@@ -59,6 +59,11 @@ test("review: a phrase has at most MAX_MARKS combining marks per grapheme, ZWJ b
 });
 
 // ---------- computation: sources ----------
+
+// The usual hub has the sessions plugin on: these tests get a live one unless they bring their own. The hub without it is
+// checked separately, by calling compute() directly.
+const LIVE_SESSIONS = { id: "claude-sessions", title: "Сессии Claude", status: "ok", activity: null, needsOn: null, lastRunAt: 1 };
+const computeIdle = (o = {}) => compute({ ...o, plugins: (o.plugins || []).some((p) => p.id === "claude-sessions") ? o.plugins : [...(o.plugins || []), LIVE_SESSIONS] });
 
 const S = (id, status, name = null) => ({ sessionId: id, status, name, cwd: `/Users/u/Projects/${id}` });
 
@@ -303,8 +308,10 @@ test("review: \"Sessions\" in \"checked\" only with a live sessions plugin; brok
     assert.deepEqual(v.items, [{ source: "sessions", kind: "unknown", text, target: "plugin:claude-sessions" }]);
     assert.ok(!v.checked.includes("Сессии"));
   }
-  // no sessions plugin at all — the session registry (hooks) as before
-  assert.deepEqual(computeIdle({}).checked, ["Сессии"]);
+  // no sessions plugin at all (turned off, no Claude Code): no "don't know" line, but nobody looked — not "checked" either
+  assert.deepEqual(compute({}), { verdict: "quiet", items: [], checked: [], nextAt: null });
+  // what the hook reports still counts
+  assert.equal(compute({ sessions: [S("a", "busy", "demo-d9")] }).verdict, "busy");
   // working sessions are visible even with a broken plugin — on top
   const v = computeIdle({ sessions: [S("a", "busy", "demo-d9")], plugins: [cs({ status: "error" })] });
   assert.deepEqual(v.items.map((i) => i.kind), ["busy", "unknown"]);
@@ -358,6 +365,39 @@ test("review: phrases of untrusted plugins carry the plugin name; a blocked plug
   assert.ok(!v.checked.includes("Прогоны"), "block is not \"fine\"");
 });
 
+test("a session on a usage limit that continues by itself needs the computer on; one that doesn't is not an obstacle", () => {
+  const now = Date.parse("2026-12-29T01:00:00Z");
+  const until = "2026-12-29T04:00:00.000Z";
+  const at = `${String(new Date(until).getHours()).padStart(2, "0")}:00`;
+  const L = (id, limit, status = "idle") => ({ ...S(id, status, id), limit });
+  const v = computeIdle({ now, sessions: [L("night", { until, auto: true })] });
+  assert.equal(v.verdict, "quiet-needs-on");
+  assert.deepEqual(v.items, [{ source: "sessions", kind: "needs-on", text: `В ${at} продолжит работу сессия — сброс лимита: night`, target: "sessions", trusted: true }]);
+  assert.deepEqual(v.checked, [], "there is already a line about sessions");
+  // the reset itself is when it is needed most: the line stays until the session goes on or the plugin gives it up
+  assert.equal(computeIdle({ now: Date.parse(until) + 60_000, sessions: [L("night", { until, auto: true, over: false })] }).verdict, "quiet-needs-on");
+  assert.equal(computeIdle({ now, sessions: [L("d", { until: null, auto: true })] }).items[0].text, "Сессия продолжит работу — когда сбросится лимит: d");
+  // another day — with the date
+  const far = "2026-12-30T11:00:00.000Z";
+  const day = new Date(far);
+  const hm = `${String(day.getHours()).padStart(2, "0")}:00`;
+  assert.equal(computeIdle({ now, sessions: [L("w", { until: far, auto: true })] }).items[0].text, `${String(day.getDate()).padStart(2, "0")}.12 в ${hm} продолжит работу сессия — сброс лимита: w`);
+  assert.equal(computeIdle({ now, lang: "en", sessions: [L("w", { until: far, auto: true })] }).items[0].text, `Resuming a session on Dec ${day.getDate()} at ${hm} — when the limit resets: w`);
+  // won't continue by itself, unknown, given up, or working again — no such line
+  for (const s of [L("a", { until, auto: false }), L("b", { until, auto: null }), L("c", { until, auto: true, over: true })]) assert.equal(computeIdle({ now, sessions: [s] }).verdict, "quiet", s.sessionId);
+  assert.deepEqual(computeIdle({ now, sessions: [L("e", { until, auto: true }, "busy")] }).items.map((i) => i.kind), ["busy"]);
+  // several: the earliest reset; work above, "needed" below
+  const two = computeIdle({ now, lang: "en", sessions: [S("w", "busy", "w"), L("x", { until: "2026-12-29T06:00:00.000Z", auto: true }), L("y", { until, auto: true })] });
+  assert.deepEqual(two.items.map((i) => i.kind), ["busy", "needs-on"]);
+  assert.equal(two.items[1].text, `Resuming 2 sessions at ${at} — when the limit resets: x, y`);
+});
+
+test("a finished turn whose subagents or background shell still work is work", () => {
+  const v = computeIdle({ sessions: [{ ...S("a", "idle", "bg"), turn: { background: true } }, S("b", "idle", "free")] });
+  assert.equal(v.verdict, "busy");
+  assert.equal(v.items[0].text, "1 сессия работает: bg");
+});
+
 test("session name: name → directory → start of the id", () => {
   assert.equal(sessionName({ sessionId: "abcdef0123", name: " n " }), "n");
   assert.equal(sessionName({ sessionId: "abcdef0123", cwd: "/x/proj" }), "proj");
@@ -395,8 +435,15 @@ echo "---"
 echo "Подождать | action=slow"
 `;
 
+// the sessions plugin of these hubs: alive, no sessions
+const SESSIONS_STUB = `#!/bin/sh
+# <agenthub.title>Сессии Claude</agenthub.title>
+echo 'Сессий нет | status=ok'
+`;
+
 async function idleHub(state) {
   const plugins = tempHome("ah-pl-");
+  writePlugin(plugins, "claude-sessions.1h.sh", SESSIONS_STUB);
   writePlugin(plugins, "batch.1h.sh", BATCH);
   const h = await startHub({ pluginsDir: plugins, overrides, sys: sysAs(state), services: "idle" });
   const stop = h.stop;
@@ -496,7 +543,9 @@ test("service disabled — /state.idle = null", async () => {
 });
 
 test("service: hub update progress (hub-update.status) and plugin install (plugins.busy) are work", async () => {
-  const h = await startHub({ services: "plugins,idle" });
+  const plugins = tempHome("ah-pl-");
+  writePlugin(plugins, "claude-sessions.1h.sh", SESSIONS_STUB);
+  const h = await startHub({ pluginsDir: plugins, services: "plugins,idle" });
   try {
     const { managerFor } = await import("../lib/plugins.mjs");
     const mgr = managerFor(h.home);
@@ -572,6 +621,7 @@ test("service: core signals — error (plugin failure) and why (its reason) reac
 
 test("review, service: right after the daemon starts — \"checking\" (verdict null) until the plugin has sent its first frame", async () => {
   const plugins = tempHome("ah-pl-");
+  writePlugin(plugins, "claude-sessions.1h.sh", SESSIONS_STUB);
   writePlugin(plugins, "slow.1h.sh", `#!/bin/sh
 # <agenthub.title>Медленный</agenthub.title>
 sleep 1.5
@@ -591,7 +641,9 @@ echo 'Медленный | status=ok activity=""'
 });
 
 test("review, service: two simultaneous installs of the same plugin — the mark is cleared when the last one finishes", async () => {
-  const h = await startHub({ services: "plugins,idle" });
+  const plugins = tempHome("ah-pl-");
+  writePlugin(plugins, "claude-sessions.1h.sh", SESSIONS_STUB);
+  const h = await startHub({ pluginsDir: plugins, services: "plugins,idle" });
   try {
     const { managerFor } = await import("../lib/plugins.mjs");
     const mgr = managerFor(h.home);

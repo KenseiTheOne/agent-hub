@@ -485,6 +485,10 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     public var waitingFor: String?
     public var name: String?
     public var cwd: String?
+    /// Where the session works now, when that is another folder than the one it was started in.
+    public var workCwd: String?
+    /// The folder a row shows.
+    public var folder: String? { workCwd ?? cwd }
     public var kind: String?
     public var surfaceId: String?
     public var workspaceId: String?
@@ -503,6 +507,12 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     /// The session's terminal with what it supports (`terminalInfo`, since the terminal layer has several adapters). nil means
     /// no adapter knows the tab, or an older daemon.
     public var terminalInfo: SessionTerminal?
+    /// How long it works, since when it is silent, when it finished; the usage limit it stands on. nil — nothing to say, or an
+    /// older daemon.
+    public var turn: SessionTurn?
+    public var limit: SessionLimit?
+    /// The working tree of the session's folder (SessionGit.swift); nil — not a repository, not known, or an older daemon.
+    public var git: SessionGit?
 
     public var id: String { sessionId }
 
@@ -526,6 +536,7 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
         waitingFor = try? c.decodeIfPresent(String.self, forKey: .waitingFor)
         name = try? c.decodeIfPresent(String.self, forKey: .name)
         cwd = try? c.decodeIfPresent(String.self, forKey: .cwd)
+        workCwd = try? c.decodeIfPresent(String.self, forKey: .workCwd)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
         surfaceId = try? c.decodeIfPresent(String.self, forKey: .surfaceId)
         workspaceId = try? c.decodeIfPresent(String.self, forKey: .workspaceId)
@@ -537,6 +548,9 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
         terminal = try? c.decodeIfPresent(String.self, forKey: .terminal)
         focusable = try? c.decodeIfPresent(Bool.self, forKey: .focusable)
         terminalInfo = try? c.decodeIfPresent(SessionTerminal.self, forKey: .terminalInfo)
+        turn = try? c.decodeIfPresent(SessionTurn.self, forKey: .turn)
+        limit = try? c.decodeIfPresent(SessionLimit.self, forKey: .limit)
+        git = try? c.decodeIfPresent(SessionGit.self, forKey: .git)
     }
 
     public var isWaiting: Bool { status == "waiting" }
@@ -695,6 +709,9 @@ public struct HubState: Codable, Sendable, Hashable {
     public var limits: HubLimits? = nil
     /// The Claude Code hook as this hub sees it (`GET /state.hook`). nil — an older daemon: the shell says nothing.
     public var hook: HookInfo? = nil
+    /// Connecting the hook with a button (`GET /state.hookSetup`, event `hook.setup`; HookSetup.swift). nil — an older
+    /// daemon or no service: only the command to copy.
+    public var hookSetup: HookSetupInfo? = nil
     /// Every built-in plugin with its on/off switch (`GET /state.builtinPlugins`, events `plugins.held` and `settings.changed`).
     /// nil — an older daemon: the Plugins page shows built-ins without switches.
     public var builtinPlugins: [BuiltinPluginInfo]? = nil
@@ -747,6 +764,7 @@ public struct HubState: Codable, Sendable, Hashable {
         registryKeys = c.lossyList(RegistryKeyChange.self, forKey: .registryKeys)
         limits = try? c.decodeIfPresent(HubLimits.self, forKey: .limits)
         hook = try? c.decodeIfPresent(HookInfo.self, forKey: .hook)
+        hookSetup = try? c.decodeIfPresent(HookSetupInfo.self, forKey: .hookSetup)
         builtinPlugins = c.lossyList(BuiltinPluginInfo.self, forKey: .builtinPlugins)
         heldPlugins = c.lossyList(HeldPluginInfo.self, forKey: .heldPlugins) ?? []
         awake = try? c.decodeIfPresent(AwakeInfo.self, forKey: .awake)
@@ -845,6 +863,12 @@ public struct ExternalSession: Codable, Sendable, Hashable, Identifiable {
     public var terminal: String?
     public var focusable: Bool
     public var terminalInfo: SessionTerminal?
+    /// busy | waiting | idle, the turn and the limit — when the plugin reports them (hub 0.1.22+).
+    public var status: String?
+    public var turn: SessionTurn?
+    public var limit: SessionLimit?
+    /// The working tree of the agent's folder, as in `SessionInfo.git`.
+    public var git: SessionGit?
     public var id: String { sessionId }
 
     public init(sessionId: String, pid: Int? = nil, agent: String? = nil, name: String? = nil, owner: String? = nil, terminal: String? = nil,
@@ -863,9 +887,13 @@ public struct ExternalSession: Codable, Sendable, Hashable, Identifiable {
         terminal = try? c.decodeIfPresent(String.self, forKey: .terminal)
         focusable = (try? c.decodeIfPresent(Bool.self, forKey: .focusable)) ?? false
         terminalInfo = try? c.decodeIfPresent(SessionTerminal.self, forKey: .terminalInfo)
+        status = try? c.decodeIfPresent(String.self, forKey: .status)
+        turn = try? c.decodeIfPresent(SessionTurn.self, forKey: .turn)
+        limit = try? c.decodeIfPresent(SessionLimit.self, forKey: .limit)
+        git = try? c.decodeIfPresent(SessionGit.self, forKey: .git)
     }
 
-    enum CodingKeys: String, CodingKey { case sessionId, pid, agent, name, owner, terminal, focusable, terminalInfo }
+    enum CodingKeys: String, CodingKey { case sessionId, pid, agent, name, owner, terminal, focusable, terminalInfo, status, turn, limit, git }
 
     /// The row title: the name, else the agent and the short id.
     public var displayName: String { name ?? "\(agent ?? tr("агент", "agent")) · \(sessionId.prefix(8))" }
@@ -1068,7 +1096,7 @@ public struct LaunchAtLoginInfo: Codable, Sendable, Hashable {
 public struct NotificationsInfo: Codable, Sendable, Hashable {
     /// Shared core kinds with toggles, in Settings order (like the daemon's `KINDS`, `daemon/lib/push/prefs.mjs`). Anything
     /// that belongs to a specific plugin is that plugin's own toggle (`plugins`); the daemon builds the row.
-    public static let kinds = ["sessions", "updates", "problems", "other"]
+    public static let kinds = ["sessions", "finished", "updates", "problems", "other"]
 
     /// A plugin's own toggle (contract 2): the plugin declared `<agenthub.push kind="plugin">` rules. The title is in the
     /// hub language, the labels are its rules'; `legacy` means it was turned off by migrating an earlier setting and the person has not touched it.
@@ -1513,7 +1541,7 @@ public struct ConfirmParts: Decodable, Sendable, Hashable {
     /// button row only names the button). nil — nothing to add to the title.
     public func place(sessions: [SessionInfo], actionLabel: String) -> (value: String, note: String?)? {
         if let arg, let s = sessions.first(where: { $0.sessionId.caseInsensitiveCompare(arg) == .orderedSame }) {
-            let project = s.cwd.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
+            let project = s.folder.map { URL(fileURLWithPath: $0).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 }
             let name = s.name.map { tr("«\($0)»", "\"\($0)\"") } ?? s.displayName
             return (project.map { "\($0) · \(name)" } ?? name, s.terminalInfo?.label ?? s.terminal)
         }

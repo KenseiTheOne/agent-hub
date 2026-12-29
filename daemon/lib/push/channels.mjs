@@ -27,7 +27,7 @@ import { randomUUID } from "node:crypto";
 
 export const CHANNEL_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 export const CHANNEL_TIMEOUT_MS = 10_000;
-const KINDS = new Set(["sessions", "updates", "problems", "other", "plugin", "security", "hub", "digest"]);
+const KINDS = new Set(["sessions", "finished", "updates", "problems", "other", "plugin", "security", "hub", "digest"]);
 const EVENT_PATTERN_RE = /^[@\w.:/*-]{1,128}$/;
 
 // Does the notification go to this channel? msg.kind — the engine's kind of the rule; msg.bannerAlways — the security banner.

@@ -256,7 +256,8 @@ export const CLI_MESSAGES = {
     "cli.hub.rb.done": (p) => `Versions/current → ${p.prev}. Демон ${p.restarted ? "перезапущен" : "не перезапущен (тестовый каталог)"}; приложение он запустит сам.`,
     "cli.hub.hook": (p) => `
 Установщик не подключает хук Claude Code (карточки для ответа на запросы разрешений в хабе) — он не трогает ~/.claude.
-Подключите его сами, когда не идут фоновые сессии (подробности: claude-plugin/README.md):
+Проще всего — кнопкой «Подключить Claude Code» в панели хаба: он покажет, что изменится, и спросит.
+Или сами, когда не идут фоновые сессии (подробности: claude-plugin/README.md):
   на одну сессию:   claude --plugin-dir "${p.plugin}"
   насовсем:         плагин agent-hub через маркетплейс (claude-plugin/README.md)
 Без хука хаб показывает сессии и статусы, а запросы разрешений остаются в терминале.`,
@@ -615,7 +616,8 @@ Review and install (the consent window with permissions). The request is valid f
     "cli.hub.rb.done": (p) => `Versions/current → ${p.prev}. The daemon was ${p.restarted ? "restarted" : "not restarted (test directory)"}; it will launch the app itself.`,
     "cli.hub.hook": (p) => `
 The installer does not set up the Claude Code hook (cards for answering permission requests in the hub) — it does not touch ~/.claude.
-Connect it yourself when no background sessions are running (details: claude-plugin/README.md):
+The easiest way is the "Connect Claude Code" button in the hub panel: it shows what will change and asks first.
+Or by hand, when no background sessions are running (details: claude-plugin/README.md):
   for one session:  claude --plugin-dir "${p.plugin}"
   permanently:      the agent-hub plugin via a marketplace (claude-plugin/README.md)
 Without the hook the hub shows sessions and statuses, and permission requests stay in the terminal.`,

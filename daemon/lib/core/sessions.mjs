@@ -20,6 +20,7 @@ export const SESSION_META_SOURCES = ["turn", "command"];
 // entries whose process ended are swept while any exist.
 export const EXTERNAL_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const EXTERNAL_AGENT_RE = /^[a-z][a-z0-9-]{0,31}$/;
+const EXTERNAL_STATUSES = ["busy", "waiting", "idle"];
 const EXTERNAL_PER_PLUGIN = 64;
 const EXTERNAL_MAX = 200;
 const EXTERNAL_SWEEP_MS = 30_000;
@@ -135,6 +136,10 @@ export class CoreSessions {
       // Non-Claude agent sessions (G13): a lookup, so that Claude-only operations refuse them with a clear code.
       external: (id) => core.externalSession(id),
       externalList: () => core.externalSessions(),
+      // The same entries as they stand, without checking the processes (no events come out of it): for a listener of those events.
+      externalEntries: () => [...core.externalMap.values()].map((e) => ({ ...e })),
+      // Send a session list again: a service changed what it adds to the entries (sessions[].git). kind — "claude" | "external".
+      publish: (kind) => (kind === "external" ? core.emitExternal() : core.emit({ type: "sessions", sessions: core.sessionList() })),
     });
   }
   // session_id in the registry is held by another live process (the same one that registered: start time matches).
@@ -154,15 +159,25 @@ export class CoreSessions {
   }
   // Registry entries for display and plugins; terminal, focusable and terminalInfo — the tab found by the terminal layer
   // (focusable: the adapter can switch to it — the "Go to" button via session.focus; terminalInfo: the adapter, its label and
-  // capabilities). Computed on every call, not written to the registry.
+  // capabilities). git — the state of the session's folder (the git service; null — not a repository, unknown, no service).
+  // Computed on every call, not written to the registry.
   sessionList() {
+    const git = this.sessionGit("claude");
     return [...this.sessionMap.values()].map((s) => {
       let tab = { terminal: null, focusable: false, terminalInfo: null };
       try {
         if (this.facts) tab = tabOf(s, this.facts);
       } catch {}
-      return { ...s, ...tab };
+      return { ...s, ...tab, git: git?.get(s.sessionId) ?? null };
     });
+  }
+  // What the git service knows about the sessions of one registry. → Map(sessionId → git | null) | null (no service)
+  sessionGit(kind) {
+    try {
+      return this.facts?.get("sessions.git", kind) ?? null;
+    } catch {
+      return null;
+    }
   }
   waitingCount() {
     let n = 0;
@@ -171,7 +186,7 @@ export class CoreSessions {
   }
 
   // ---------- non-Claude agent sessions (G13) ----------
-  // A trusted plugin's line `… | agentSession=<id> pid=<pid> [agent=<kind>] [agentName="<name>"]` registers a session of kind
+  // A trusted plugin's line `… | agentSession=<id> pid=<pid> [agent=<kind>] [agentName="<name>"] [agentCwd="<folder>"]` registers a session of kind
   // "external" (another agent's CLI in a terminal tab). The process must exist; its start time is recorded, so a reused pid drops
   // the entry. There is no signature check — hence only session.focus works for it (the terminal layer finds the tab by the pid);
   // interrupt, stop, the /terminal/* routes refuse it (external-session). The id is held by the first plugin that registered it
@@ -209,7 +224,10 @@ export class CoreSessions {
     }
     const agent = EXTERNAL_AGENT_RE.test(String(params.agent ?? "")) ? params.agent : null;
     const name = params.agentName !== undefined ? cleanPhrase(params.agentName) || null : null;
-    const next = { sessionId: id, pid, startSec, kind: "external", agent, name, owner: pl.id };
+    // the state, when the plugin knows it (sessionStatus=, the turn and the limit — the same parameters as on a session= line)
+    const status = EXTERNAL_STATUSES.includes(params.sessionStatus) ? params.sessionStatus : null;
+    const cwd = folderParam(params.agentCwd);
+    const next = { sessionId: id, pid, startSec, kind: "external", agent, name, owner: pl.id, status, turn: turnOf(params), limit: limitOf(params), ...(cwd ? { cwd } : {}) };
     const changed = !prev || JSON.stringify({ ...prev, updatedAt: 0 }) !== JSON.stringify({ ...next, updatedAt: 0 });
     if (changed) {
       if (!prev || prev.owner !== pl.id || prev.pid !== pid) this.journal.write({ type: "agent-session", plugin: pl.id, sessionId: id, pid, agent });
@@ -273,14 +291,15 @@ export class CoreSessions {
     return [...this.externalMap.values()].map((e) => ({ ...e }));
   }
   // For /state.externalSessions and the sessions.external event: the entry plus the tab found by the terminal layer (like
-  // sessionList: terminal, focusable, terminalInfo).
+  // sessionList: terminal, focusable, terminalInfo) and git (sessionList too).
   externalSessionList() {
+    const git = this.sessionGit("external");
     return [...this.externalMap.values()].map((s) => {
       let tab = { terminal: null, focusable: false, terminalInfo: null };
       try {
         if (this.facts) tab = tabOf(s, this.facts);
       } catch {}
-      return { ...s, ...tab };
+      return { ...s, ...tab, git: git?.get(s.sessionId) ?? null };
     });
   }
 
@@ -294,6 +313,8 @@ export class CoreSessions {
       // where the name came from (sessionNameSource=, contract 3): auto — a title from the conversation, it is not in the session metadata file
       nameSource: /^[a-z][a-z-]{0,19}$/.test(params.sessionNameSource || "") ? params.sessionNameSource : null,
       cwd: params.sessionCwd || null,
+      // where it works now (sessionWorkCwd=), when that is another folder than the one it was started in
+      workCwd: folderParam(params.sessionWorkCwd) || null,
       surfaceId: params.surfaceId || null,
       workspaceId: params.workspaceId || null,
       kind: params.sessionKind || null,
@@ -306,6 +327,9 @@ export class CoreSessions {
       modelSource: SESSION_META_SOURCES.includes(params.sessionModelSource) ? params.sessionModelSource : null,
       effortSource: SESSION_META_SOURCES.includes(params.sessionEffortSource) ? params.sessionEffortSource : null,
       metaAt: isoTime(params.sessionAt),
+      // the turn (running since, silent since, finished) and the usage limit the session stands on
+      turn: turnOf(params),
+      limit: limitOf(params),
       source: `plugin:${pluginId}`,
     };
     this.sessions
@@ -361,7 +385,44 @@ function pick(info) {
   for (const k of SESSION_FIELDS) if (k in info && info[k] !== undefined) out[k] = info[k];
   return out;
 }
-const SESSION_FIELDS = ["status", "waitingFor", "name", "nameSource", "cwd", "interactive", "surfaceId", "workspaceId", "kind", "effort", "ultracode", "model", "modelSource", "effortSource", "metaAt"];
+const SESSION_FIELDS = ["status", "waitingFor", "name", "nameSource", "cwd", "workCwd", "interactive", "surfaceId", "workspaceId", "kind", "effort", "ultracode", "model", "modelSource", "effortSource", "metaAt", "turn", "limit"];
+
+// The turn of a session (session= and agentSession= lines) → { startedAt, silentSince, finishedAt, lastMs, outcome, settling, background } | null:
+//   startedAt   — sessionTurnAt=: the running turn began then (a busy or waiting session);
+//   silentSince — sessionSilentSince=: a working session has written nothing since then (the plugin sends it past its threshold);
+//   finishedAt, lastMs — sessionFinishedAt=, sessionTurnMs=: the last long turn ended then and took that long;
+//   outcome     — sessionOutcome=error: that turn ended with an API error, not with an answer; otherwise null;
+//   settling    — sessionSettling=true: it has just stopped, whether it is finished is known in a moment;
+//   background  — sessionBackground=true: the turn is over, but the session's subagents or shell still work.
+const MAX_TURN_MS = 366 * 24 * 3_600_000;
+export function turnOf(params) {
+  const ms = /^\d{1,12}$/.test(String(params.sessionTurnMs ?? "")) ? Number(params.sessionTurnMs) : null;
+  const turn = {
+    startedAt: isoTime(params.sessionTurnAt),
+    silentSince: isoTime(params.sessionSilentSince),
+    finishedAt: isoTime(params.sessionFinishedAt),
+    lastMs: ms !== null && ms <= MAX_TURN_MS ? ms : null,
+    outcome: params.sessionOutcome === "error" ? "error" : null,
+    settling: params.sessionSettling === "true",
+    background: params.sessionBackground === "true",
+  };
+  return turn.startedAt || turn.silentSince || turn.finishedAt || turn.settling || turn.background ? turn : null;
+}
+
+// The usage limit the session stopped at (sessionLimitUntil=<ISO 8601>|unknown, sessionLimitAuto=true|false,
+// sessionLimitOver=true) → { until, auto, over } | null (not on a limit). until — when the limit resets (null — the agent did not say); auto — whether the session continues by
+// itself then (null — not known). over — it has reset and the session still stands: the plugin decides, it knows when to stop waiting.
+export function limitOf(params) {
+  const raw = params.sessionLimitUntil;
+  const until = isoTime(raw);
+  if (!until && raw !== "unknown") return null;
+  return { until, auto: params.sessionLimitAuto === "true" ? true : params.sessionLimitAuto === "false" ? false : null, over: params.sessionLimitOver === "true" };
+}
+
+// The working folder from plugin output (agentCwd=): absolute or "~/…", one line, up to 1024 chars; otherwise null.
+function folderParam(v) {
+  return typeof v === "string" && v.length <= 1024 && /^(?:\/|~(?:\/|$))/.test(v) && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v) ? v : null;
+}
 
 // ISO 8601 time from plugin output (sessionAt=): parsed with Date.parse, up to 40 chars; otherwise null.
 function isoTime(v) {

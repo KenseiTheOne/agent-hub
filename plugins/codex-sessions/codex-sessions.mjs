@@ -3,7 +3,7 @@
 //
 // <agenthub.title>Codex Сессии</agenthub.title>
 // <agenthub.title lang="en">Codex Sessions</agenthub.title>
-// <agenthub.version>0.1.2</agenthub.version>
+// <agenthub.version>0.2.0</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
 // <agenthub.desc>Живые сессии Codex: кто работает, кто свободен, папка, модель и effort, переход во вкладку</agenthub.desc>
@@ -12,6 +12,8 @@
 // <agenthub.requires lang="en" name="Codex">the agent whose sessions this plugin shows</agenthub.requires>
 // <agenthub.status value="ok" label="Сессии видны">Список живых сессий Codex прочитан</agenthub.status>
 // <agenthub.status value="ok" lang="en" label="Sessions visible">The list of live Codex sessions was read</agenthub.status>
+// <agenthub.status value="wait" label="Лимит снят, сессия стоит">Сессия упёрлась в лимит, он уже сброшен — продолжить можно во вкладке</agenthub.status>
+// <agenthub.status value="wait" lang="en" label="Limit reset, a session stands still">A session hit the usage limit and it has reset — continue in its tab</agenthub.status>
 // <agenthub.status value="unknown" label="Не видно сессий">Список сессий не читается — причина в первой строке</agenthub.status>
 // <agenthub.status value="unknown" lang="en" label="Can't see sessions">The session list can't be read — the reason is in the first line</agenthub.status>
 // <agenthub.type>streamable</agenthub.type>
@@ -22,8 +24,8 @@
 // <agenthub.fsRead lang="en">~/.codex/thread-writer-locks/*.lock — file names only (the session id); the files are never opened or locked</agenthub.fsRead>
 // <agenthub.fsRead>~/.codex/state_5.sqlite — только чтение, таблица threads: id, cwd, source, model, reasoning_effort, name, agent_nickname, agent_role, created_at_ms, updated_at_ms, rollout_path, и thread_spawn_edges; name — имя сессии, его может придумать сам Codex по первому сообщению (как заголовки сессий Claude Code) и оно показывается в строке; title, preview и первое сообщение не выбираются</agenthub.fsRead>
 // <agenthub.fsRead lang="en">~/.codex/state_5.sqlite — read-only, the threads table: id, cwd, source, model, reasoning_effort, name, agent_nickname, agent_role, created_at_ms, updated_at_ms, rollout_path, and thread_spawn_edges; name is the session's name, which Codex may generate from the first prompt (like Claude Code session titles), and it is shown in the row; title, preview and the first message are never selected</agenthub.fsRead>
-// <agenthub.fsRead>~/.codex/sessions/*/*/*/rollout-*.jsonl — с конца файла назад до начала текущего хода (не больше 16 МБ), дальше только дописанное: из строк task_started, task_complete, turn_aborted, turn_context только тип, turn_id, started_at, модель и effort; текст переписки не берётся</agenthub.fsRead>
-// <agenthub.fsRead lang="en">~/.codex/sessions/*/*/*/rollout-*.jsonl — back from the end to the current turn's start (at most 16 MB), then only what was appended: from task_started, task_complete, turn_aborted and turn_context lines only the type, turn_id, started_at, model and effort; no conversation text is taken</agenthub.fsRead>
+// <agenthub.fsRead>~/.codex/sessions/*/*/*/rollout-*.jsonl — с конца файла назад до начала текущего хода (не больше 16 МБ), дальше только дописанное: из строк task_started, task_complete, turn_aborted, turn_context, error, token_count только тип, turn_id, started_at, есть ли последний ответ, модель, effort, код ошибки и rate_limits; время изменения файла; текст переписки не берётся</agenthub.fsRead>
+// <agenthub.fsRead lang="en">~/.codex/sessions/*/*/*/rollout-*.jsonl — back from the end to the current turn's start (at most 16 MB), then only what was appended: from task_started, task_complete, turn_aborted, turn_context, error and token_count lines only the type, turn_id, started_at, whether there is a last answer, model, effort, the error code and rate_limits; the file's modification time; no conversation text is taken</agenthub.fsRead>
 // <agenthub.fsRead>~/.codex/config.toml — только model и model_reasoning_effort верхнего уровня: модель и effort по умолчанию</agenthub.fsRead>
 // <agenthub.fsRead lang="en">~/.codex/config.toml — only the top-level model and model_reasoning_effort: the default model and effort</agenthub.fsRead>
 // <agenthub.fsRead>~/.codex/models_cache.json — slug и default_reasoning_level моделей: effort модели по умолчанию</agenthub.fsRead>
@@ -58,17 +60,22 @@
 //
 // Working vs idle: a task_started without a later task_complete or turn_aborted with the same turn_id means a turn is
 // running. The state is kept per file between polls (RolloutTurns), so a long turn stays "working". "Waiting for approval" is not written to files, so it isn't shown.
+// How long (0.2.0): a turn that worked 10 min or more and ended by itself is "finished at 14:05 · worked 42 min"
+// (event=session-finished); a running one whose files (the subagents' too) haven't changed for 15 min is "silent"
+// (event=session-silent). A limit: the turn ended on usage_limit_exceeded, or without an answer while a rate_limits window is
+// at 100% — "on the limit until …"; Codex doesn't continue by itself, so after the reset the row says so (event=
+// session-limit-over). activity= in the header names the working sessions for the "can I shut down" verdict.
 // Model and effort: the last turn_context; effort falls back to the thread record, config.toml model_reasoning_effort and
 // the model's default_reasoning_level in models_cache.json.
 //
 // Never: open/lock a lock file, start Codex or its background server, select titles or messages from the database,
-// parse a rollout line other than the four types above (they are matched by regular expressions, never JSON-parsed).
+// parse a rollout line other than the types above (they are matched by regular expressions, never JSON-parsed).
 //
 // For tests: AGENTHUB_TEST_BIN_DIR (lsof/ps/sqlite3 doubles), AGENTHUB_TEST_POLL_MS, AGENTHUB_TEST_NOW,
 // AGENTHUB_CODEX_NO_NODE_SQLITE=1 (use the sqlite3 fallback).
 
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -79,6 +86,15 @@ const TAIL_BYTES = 256 * 1024;
 // Codex's ReasoningEffort values (protocol/src/openai_models.rs)
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9 ._:()[\]/+-]{0,63}$/;
+
+// The turn's thresholds — the same as in claude-sessions (see there where they come from).
+export const FINISH_MIN_MS = 10 * 60_000;
+export const SETTLE_MS = 20_000;
+export const SILENT_MS = 15 * 60_000;
+const FINISH_EVENT_MS = 30 * 60_000;
+const KEEP_MS = 12 * 3_600_000;
+const WAKE_GAP_MS = 60_000;
+const HEARTBEAT_MS = 60_000; // a frame with activity= is repeated at least this often (docs/extension-points.md: every 2 min)
 
 // ---------- helpers ----------
 export function clean(text, max = 120, { keepPrefix = false } = {}) {
@@ -350,7 +366,9 @@ const LINE_HEAD = /^\{"timestamp":"([^"]*)",(?:"ordinal":\d+,)?"type":"(\w+)","p
 // Turn state from rollout lines. Only task_started / task_complete / turn_aborted and turn_context lines are looked at,
 // and only their turn_id, started_at, model and effort fields — by regular expression.
 const MAX_OPEN_TURNS = 32;
-const newTurnState = () => ({ open: new Map(), model: null, effort: null, lastAtMs: null });
+const newTurnState = () => ({ open: new Map(), model: null, effort: null, lastAtMs: null, last: null, limitHit: false, windows: [] });
+// token_count → rate_limits windows: [{ percent, resetsMs|null }]. Numbers only, by regular expression.
+const LIMIT_WINDOW = /"(?:primary|secondary)":\{"used_percent":([\d.]+)(?:,"window_minutes":(?:\d+|null))?(?:,"resets_at":(\d+|null))?/g;
 const TURN_EVENT = /^\{"timestamp":"[^"]*",(?:"ordinal":\d+,)?"type":"event_msg","payload":\{"type":"\w+","turn_id":"([^"]+)"/;
 function applyLine(st, l) {
   const h = LINE_HEAD.exec(l);
@@ -360,12 +378,24 @@ function applyLine(st, l) {
   const [, , type, ptype] = h;
   if (type === "event_msg" && (ptype === "task_started" || ptype === "task_complete" || ptype === "turn_aborted")) {
     const turn = TURN_EVENT.exec(l)?.[1] || /"turn_id":"([^"]+)"/.exec(l.slice(0, 400))?.[1];
+    const started = turn && st.open.has(turn) ? st.open.get(turn) : null;
     if (ptype === "task_started") {
+      // a thread runs one turn at a time: an older one without an end was cut off with its process
+      st.open.clear();
+      st.last = null;
+      st.limitHit = false;
       const s = Number(/"started_at":(\d+)/.exec(l.slice(0, 600))?.[1]);
       st.open.set(turn || `?${st.open.size}`, Number.isFinite(s) && s > 0 ? s * 1000 : at);
       if (st.open.size > MAX_OPEN_TURNS) st.open.delete(st.open.keys().next().value);
     } else if (turn) st.open.delete(turn);
     else st.open.clear();
+    // the last finished turn; answer — it ended with a message (a turn cut by an error has none)
+    if (ptype !== "task_started" && Number.isFinite(at)) st.last = { startedMs: started, endedMs: at, aborted: ptype === "turn_aborted", answer: !/"last_agent_message":null/.test(l.slice(0, 600)) };
+  } else if (type === "event_msg" && ptype === "error") {
+    if (/"codex_error_info":"usage_limit_exceeded"/.test(l)) st.limitHit = true;
+  } else if (type === "event_msg" && ptype === "token_count") {
+    const w = [...l.matchAll(LIMIT_WINDOW)].map((m) => ({ percent: Number(m[1]), resetsMs: m[2] && m[2] !== "null" ? Number(m[2]) * 1000 : null }));
+    if (w.length) st.windows = w;
   } else if (type === "turn_context") {
     // payload keys come in a fixed order: turn_id, …, model, …, collaboration_mode{mode, settings{model, reasoning_effort, …}}
     const m = /"model":"([^"\\]{1,64})"/.exec(l)?.[1];
@@ -375,7 +405,15 @@ function applyLine(st, l) {
 }
 function turnSummary(st) {
   const starts = [...st.open.values()];
-  return { busy: starts.length > 0, turnStartedMs: starts.length ? Math.min(...starts) : null, model: st.model, effort: st.effort, lastAtMs: st.lastAtMs };
+  return { busy: starts.length > 0, turnStartedMs: starts.length ? Math.min(...starts) : null, model: st.model, effort: st.effort, lastAtMs: st.lastAtMs, last: starts.length ? null : st.last, limit: starts.length ? null : limitOf(st) };
+}
+// The limit the last turn stopped at → { until: ms|null } | null. A used-up window alone is not it: a turn may well finish at
+// 100% — it must have ended with the limit error, or without an answer.
+function limitOf(st) {
+  const full = st.windows.filter((w) => w.percent >= 100);
+  if (!st.limitHit && !(full.length && st.last && !st.last.aborted && !st.last.answer)) return null;
+  const resets = full.map((w) => w.resetsMs).filter(Number.isFinite);
+  return { until: resets.length ? Math.max(...resets) : null };
 }
 // Lines → { busy, turnStartedMs, model, effort, lastAtMs }: a task_started without a later task_complete or turn_aborted
 // with the same turn_id is a running turn.
@@ -410,7 +448,7 @@ export class RolloutTurns {
     let fd;
     try {
       fd = openSync(path, "r");
-      const { ino, size } = fstatSync(fd);
+      const { ino, size, mtimeMs } = fstatSync(fd);
       let f = this.files.get(path);
       if (f && (f.ino !== ino || size < f.offset || size - f.offset > this.cap || (f.offset > 0 && !readAt(fd, Math.max(0, f.offset - CHECK_BYTES), Math.min(CHECK_BYTES, f.offset)).equals(f.check)))) f = null;
       if (!f) {
@@ -418,7 +456,7 @@ export class RolloutTurns {
         this.scanBack(fd, size, f);
       } else if (size > f.offset) this.readFrom(fd, size, f);
       this.files.set(path, f);
-      return turnSummary(f.st);
+      return { ...turnSummary(f.st), writtenAt: mtimeMs };
     } catch {
       this.files.delete(path);
       return null;
@@ -551,6 +589,9 @@ export async function collect({ codex = codexHome(), home = homedir(), turns = d
       effortFrom,
       busy: st.busy,
       turnStartedMs: st.turnStartedMs,
+      last: st.last || null,
+      limit: st.limit || null,
+      writtenAt: st.writtenAt || null,
       lastAtMs: st.lastAtMs || row?.updatedAtMs || null,
       createdAtMs: row?.createdAtMs || head?.createdAtMs || null,
       holder,
@@ -633,6 +674,16 @@ export const T = {
     headNone: "Codex: сессий нет",
     headNotInstalled: "Codex не установлен",
     hintNotInstalled: "Папки ~/.codex нет — сессий Codex на этом Mac не было",
+    headOver: (n) => `Codex: лимит снят, ${n} ${pl.ru(n, "сессия стоит", "сессии стоят", "сессий стоят")}`,
+    headLimit: (n) => `Codex: ${n} ${pl.ru(n, "сессия", "сессии", "сессий")} на лимите`,
+    tileOver: (n) => `${n} ${pl.ru(n, "стоит", "стоят", "стоят")}`,
+    tileLimit: (n) => `${n} на лимите`,
+    activity: (n, names) => `${n} ${pl.ru(n, "сессия Codex работает", "сессии Codex работают", "сессий Codex работают")}: ${names}`,
+    more: (n) => `ещё ${n}`,
+    silent: (d) => `молчит ${d}`,
+    finished: (at, d) => `закончила в ${at} · работала ${d}`,
+    limit: (at) => (at ? `на лимите до ${at} · сама не продолжит` : "упёрлась в лимит · сама не продолжит"),
+    limitOver: "лимит снят, можно продолжать",
     tileBusy: (n) => `${n} в работе`,
     tileIdle: (n) => `${n} ${pl.ru(n, "свободна", "свободны", "свободны")}`,
     unnamed: (id) => `сессия ${id}`,
@@ -667,6 +718,16 @@ export const T = {
     headNone: "No Codex sessions",
     headNotInstalled: "Codex isn't installed",
     hintNotInstalled: "There is no ~/.codex folder — no Codex sessions on this Mac yet",
+    headOver: (n) => `Codex: limit reset, ${n} ${pl.en(n, "session stands", "sessions stand")} still`,
+    headLimit: (n) => `Codex: ${n} ${pl.en(n, "session", "sessions")} on the limit`,
+    tileOver: (n) => `${n} stalled`,
+    tileLimit: (n) => `${n} on limit`,
+    activity: (n, names) => `${n} Codex ${pl.en(n, "session is", "sessions are")} working: ${names}`,
+    more: (n) => `${n} more`,
+    silent: (d) => `silent for ${d}`,
+    finished: (at, d) => `finished at ${at} · worked ${d}`,
+    limit: (at) => (at ? `on the limit until ${at} · won't continue by itself` : "hit the limit · won't continue by itself"),
+    limitOver: "the limit has reset, ready to continue",
     tileBusy: (n) => `${n} working`,
     tileIdle: (n) => `${n} idle`,
     unnamed: (id) => `session ${id}`,
@@ -702,7 +763,17 @@ const fmtTime = (ms, nowMs) => {
 const labelOf = (s, L) => clean(s.name || (s.cwd ? basename(s.cwd) : "") || L.unnamed(s.id.slice(0, 8)), 50);
 const subLabel = (s, L) => clean([s.nickname, s.role].filter(Boolean).join(" · ") || L.sub(s.subWhat), 50);
 
-export function render({ installed, sessions, problems = [] }, nowMs, lang = envLang(), home = homedir()) {
+// "14:05"; far from now — with the date.
+const clock = (ms, nowMs) => {
+  const d = new Date(ms);
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return Math.abs(nowMs - ms) < 12 * 3_600_000 || d.toDateString() === new Date(nowMs).toDateString() ? hm : `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)} ${hm}`;
+};
+
+// wakeAt — when the Mac woke up (or the plugin started): silence is counted from there at the earliest. slept — [[from, to], …],
+// when it slept: that is not work.
+export function render({ installed, sessions, problems = [] }, nowMs, lang = envLang(), home = homedir(), { wakeAt = 0, slept = [] } = {}) {
+  const workedMs = (from, to) => Math.max(0, to - from - slept.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0));
   const L = T[lang] || T.ru;
   const head0 = (text, extra = "") => `${text} | status=ok tile="0" tileLabel=${q(L.tileLabel)}${extra} sfimage=terminal`;
   if (!installed) return [head0(L.headNotInstalled), "---", `${L.hintNotInstalled} | sfimage=info.circle color=gray`].join("\n");
@@ -717,32 +788,77 @@ export function render({ installed, sessions, problems = [] }, nowMs, lang = env
   const isBg = (s) => s.kind === "exec";
   const fg = top.filter((s) => !isBg(s));
   const busyOf = (s) => s.busy || (children.get(s.id) || []).some((c) => c.busy);
+  const minutes = (ms) => L.min(Math.max(0, Math.floor(ms / 60_000)));
+  // the turn's state beyond working / idle, for sessions a human drives: silent since, finished, on a limit, the limit is over
+  const turnOf = (s) => {
+    if (isBg(s) || s.kind === "sub") return {};
+    if (busyOf(s)) {
+      const kids = children.get(s.id) || [];
+      const active = Math.max(wakeAt, ...[s, ...kids].flatMap((x) => [x.writtenAt || 0, x.busy ? x.turnStartedMs || 0 : 0]));
+      return { silentSince: s.writtenAt && nowMs - active >= SILENT_MS ? active : null };
+    }
+    if (s.limit) {
+      const from = s.limit.until ?? s.last?.endedMs ?? s.lastAtMs;
+      if (from && nowMs - from <= KEEP_MS) return { limit: s.limit, over: s.limit.until !== null && nowMs >= s.limit.until };
+    }
+    const l = s.last;
+    const ms = l?.startedMs ? workedMs(l.startedMs, l.endedMs) : 0;
+    if (!l || l.aborted || s.limit || ms < FINISH_MIN_MS || nowMs - l.endedMs < SETTLE_MS || nowMs - l.endedMs > KEEP_MS) return {};
+    return { finishedAt: l.endedMs, turnMs: ms };
+  };
+  const turns = new Map(top.map((s) => [s.id, turnOf(s)]));
+  const over = fg.filter((s) => turns.get(s.id).over).length;
+  const limited = fg.filter((s) => turns.get(s.id).limit).length - over;
   const busy = fg.filter(busyOf).length;
   const idle = fg.length - busy;
   const bg = top.filter(isBg).length;
   let head;
   let tile;
-  if (busy) [head, tile] = [L.headBusy(busy, idle), L.tileBusy(busy)];
+  if (over) [head, tile] = [L.headOver(over), L.tileOver(over)];
+  else if (busy) [head, tile] = [L.headBusy(busy, idle), L.tileBusy(busy)];
+  else if (limited) [head, tile] = [L.headLimit(limited), L.tileLimit(limited)];
   else if (fg.length) [head, tile] = [L.headIdle(fg.length), L.tileIdle(fg.length)];
   else if (bg) [head, tile] = [L.headBg(bg), String(bg)];
   else [head, tile] = [L.headNone, "0"];
   const broken = problems.length > 0 && !sessions.length;
-  const out = [`${clean(head, 160)} | status=${broken ? "unknown" : "ok"} tile=${q(tile)} tileLabel=${q(L.tileLabel)}${broken ? " event=source-broken" : ""} sfimage=terminal`, "---"];
+  // for the "can I shut down" verdict: who is working, background runs too; empty — checked, quiet; can't see the sessions — no key
+  const working = top.filter(busyOf).map((s) => labelOf(s, L));
+  const shown = working.slice(0, 3).join(", ") + (working.length > 3 ? `, ${L.more(working.length - 3)}` : "");
+  const activity = problems.length ? "" : ` activity=${q(working.length ? L.activity(working.length, shown) : "")}`;
+  const out = [`${clean(head, 160)} | status=${broken ? "unknown" : over ? "wait" : "ok"}${activity} tile=${q(tile)} tileLabel=${q(L.tileLabel)}${broken ? " event=source-broken" : ""} sfimage=terminal`, "---"];
   if (broken) out.push(`${L.broken} | status=unknown sfimage=exclamationmark.triangle`, `--${clean(L.problems(problems.join(", ")), 200)}`);
   // working first, then idle, then background; newest activity first inside
   const order = (s) => (isBg(s) ? 2 : busyOf(s) ? 0 : 1);
   const sorted = [...top].sort((a, b) => order(a) - order(b) || (b.lastAtMs || 0) - (a.lastAtMs || 0));
   for (const s of sorted) {
     const name = labelOf(s, L);
-    const state = busyOf(s) ? `${L.busy}${s.turnStartedMs ? ` · ${L.min(Math.max(0, Math.floor((nowMs - s.turnStartedMs) / 60_000)))}` : ""}` : L.idle;
+    const tn = turns.get(s.id);
+    let state = L.idle;
+    if (busyOf(s)) state = `${L.busy}${s.turnStartedMs ? ` · ${minutes(workedMs(s.turnStartedMs, nowMs))}` : ""}${tn.silentSince ? `, ${L.silent(minutes(nowMs - tn.silentSince))}` : ""}`;
+    else if (tn.over) state = L.limitOver;
+    else if (tn.limit) state = L.limit(tn.limit.until ? clock(tn.limit.until, nowMs) : null);
+    else if (tn.finishedAt) state = L.finished(clock(tn.finishedAt, nowMs), minutes(tn.turnMs));
     const tags = [];
     if (isBg(s)) tags.push(L.tagBackground);
     else if (s.kind === "ide") tags.push(L.tagIde);
     else if (s.kind === "sub") tags.push(L.sub(s.subWhat));
     const p = [];
     // only an interactive session with its tab process is registered with the hub
-    if (!isBg(s) && s.kind !== "sub" && s.pid && UUID_RE.test(s.id)) p.push(`agentSession=${s.id}`, `pid=${s.pid}`, "agent=codex", `agentName=${q(name)}`);
-    p.push(busyOf(s) ? "sfimage=bolt.fill" : isBg(s) ? "sfimage=gearshape" : "sfimage=moon");
+    if (!isBg(s) && s.kind !== "sub" && s.pid && UUID_RE.test(s.id)) p.push(`agentSession=${s.id}`, `pid=${s.pid}`, "agent=codex", `agentName=${q(name)}`, ...(s.cwd ? [`agentCwd=${q(homeShort(s.cwd, home))}`] : []));
+    if (p.length) {
+      // the state for the hub's registry (externalSessions[].status, turn, limit)
+      const iso = (ms) => new Date(ms).toISOString();
+      p.push(`sessionStatus=${busyOf(s) ? "busy" : "idle"}`);
+      if (busyOf(s) && s.turnStartedMs) p.push(`sessionTurnAt=${iso(nowMs - workedMs(s.turnStartedMs, nowMs))}`);
+      if (tn.silentSince) p.push(`sessionSilentSince=${iso(tn.silentSince)}`);
+      if (tn.finishedAt) p.push(`sessionFinishedAt=${iso(tn.finishedAt)}`, `sessionTurnMs=${Math.round(tn.turnMs)}`);
+      if (tn.limit) p.push(`sessionLimitUntil=${tn.limit.until ? iso(tn.limit.until) : "unknown"}`, "sessionLimitAuto=false", ...(tn.over ? ["sessionLimitOver=true"] : []));
+    }
+    if (tn.silentSince) p.push(`event=session-silent:${s.id}`, "sfimage=bolt.slash", "color=orange");
+    else if (tn.over) p.push("status=wait", `event=session-limit-over:${Math.round(tn.limit.until / 60_000)}`, "sfimage=hourglass", "color=orange");
+    else if (tn.limit) p.push("sfimage=hourglass");
+    else if (tn.finishedAt) p.push(...(nowMs - tn.finishedAt <= FINISH_EVENT_MS ? [`event=session-finished:${s.id}`] : []), "sfimage=checkmark.circle");
+    else p.push(busyOf(s) ? "sfimage=bolt.fill" : isBg(s) ? "sfimage=gearshape" : "sfimage=moon");
     out.push(`${clean(`${name} — ${state}${tags.length ? ` · ${tags.join(" · ")}` : ""}`, 160)} | ${p.join(" ")}`);
     if (s.cwd) out.push(`--${clean(L.folder(homeShort(s.cwd, home)), 120)}`);
     if (s.model) out.push(`--${L.model(clean(s.model, 64))}`);
@@ -773,10 +889,37 @@ export function brokenFrame(err, lang = envLang()) {
   return `${L.pluginError} | status=unknown tileLabel=${q(L.tileLabel)}\n---\n${clean(err?.message || err, 140)} | event=source-broken`;
 }
 
+// When the Mac slept, seen as gaps between polls: kept in $AGENTHUB_PLUGIN_DATA_PATH/slept.json (0600, times only) — a turn's
+// length comes from the rollout, which doesn't know about it. The last week, at most 100.
+const SLEPT_KEEP_MS = 7 * 24 * 3_600_000;
+export function loadSlept(path) {
+  try {
+    const j = JSON.parse(readFileSync(path, "utf8"));
+    return (Array.isArray(j?.slept) ? j.slept : []).filter((x) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[1] > x[0]);
+  } catch {
+    return [];
+  }
+}
+export function noteSlept(list, from, to, path = null) {
+  const next = [...list, [from, to]].filter((x) => to - x[1] < SLEPT_KEEP_MS).slice(-100);
+  if (path) {
+    try {
+      writeFileSync(`${path}.tmp`, JSON.stringify({ version: 1, slept: next }), { mode: 0o600 });
+      renameSync(`${path}.tmp`, path);
+    } catch {}
+  }
+  return next;
+}
+
 async function main() {
+  const sleptPath = process.env.AGENTHUB_PLUGIN_DATA_PATH ? join(process.env.AGENTHUB_PLUGIN_DATA_PATH, "slept.json") : null;
+  let slept = sleptPath ? loadSlept(sleptPath) : [];
   const pollMs = Math.max(200, Number(process.env.AGENTHUB_TEST_POLL_MS) || 3000);
   const now = () => (process.env.AGENTHUB_TEST_NOW ? Date.parse(process.env.AGENTHUB_TEST_NOW) : Date.now());
   let last = null;
+  let sentAt = 0;
+  let polledAt = null;
+  let wakeAt = 0;
   let busy = false;
   let again = false;
   let timer = null;
@@ -789,13 +932,19 @@ async function main() {
     busy = true;
     let text;
     try {
-      text = render(await collect(), now());
+      const data = await collect();
+      const at = now();
+      if (polledAt === null || at - polledAt > WAKE_GAP_MS || at < polledAt) wakeAt = at;
+      if (polledAt !== null && at - polledAt > WAKE_GAP_MS) slept = noteSlept(slept, polledAt, at, sleptPath);
+      polledAt = at;
+      text = render(data, at, undefined, undefined, { wakeAt, slept });
     } catch (e) {
       text = brokenFrame(e);
     }
-    if (text !== last) {
+    if (text !== last || (/^[^\n]* activity="[^"]/.test(text) && Date.now() - sentAt >= HEARTBEAT_MS)) {
       process.stdout.write(`${text}\n~~~\n`);
       last = text;
+      sentAt = Date.now();
     }
     busy = false;
     if (again) {

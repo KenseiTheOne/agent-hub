@@ -7,12 +7,12 @@ you one place to act: answer a session, interrupt or stop it, launch a new one.
 The core is a portable Node daemon with SwiftBar-style plugins; the shell is a SwiftUI app in the macOS 26 style, built
 without Xcode.
 
-![Popover](docs/screenshots/popover.png)
+<img src="docs/screenshots/popover.png" width="372" alt="Popover">
 
 ![Panel](docs/screenshots/panel-overview.png)
 
-*Screenshots from a test hub with demo data: synthetic sessions and answer cards, a synthetic workflow run and quota
-read by the built-in `agents` and `quota` plugins, and three throwaway local plugins written for the screenshots
+*Screenshots from a test hub with demo data: synthetic sessions and answer cards, a synthetic workflow run, quota and spend
+read by the built-in `agents`, `quota` and `spend` plugins, and three throwaway local plugins written for the screenshots
 (Build, Pomodoro, Weather — they are not part of the repository; the built-in plugins are in [`plugins/`](plugins)).*
 
 ## Features
@@ -123,7 +123,8 @@ or, from a clone of this repository, `bash scripts/install.sh`.
   and their data;
 - is safe to re-run: the same version — check and repair without rebuilding; another version — a refusal with a hint
   to update with the "Update" button;
-- does not install the Claude Code hook (it never touches `~/.claude`) — it prints the command to connect it.
+- does not connect the Claude Code hook (the installer never touches `~/.claude`): press "Connect Claude Code" in the hub
+  panel — it shows what will change and asks first — or run the command the installer prints.
 
 After that, new versions arrive by tags: "Update" in the hub menu ([`docs/hub-updates.md`](docs/hub-updates.md)). To see
 the plan without changing anything — `bash install.sh --plan`. To uninstall — `bash install.sh --uninstall` (settings,

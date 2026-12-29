@@ -44,6 +44,12 @@ const MIN = 60_000;
 
 export const DEFAULT_RULES = Object.freeze([
   { name: "session-waiting", aliases: ["waiting"], label: L("session-waiting"), awayDelayMs: 5 * MIN, cooldownMs: 0, kind: "sessions" },
+  // The turn of any agent's session (keys raised by the sessions plugins, <key>:<sessionId>): a long turn is over — its own switch,
+  // it is the only one of these that asks for nothing; a working session has gone silent; the limit has reset and the session
+  // still stands (key session-limit-over:<minute of the reset> — one for all sessions of that limit).
+  { name: "session-finished", label: L("session-finished"), awayDelayMs: 5 * MIN, cooldownMs: 0, kind: "finished" },
+  { name: "session-silent", label: L("session-silent"), awayDelayMs: 5 * MIN, cooldownMs: 0, kind: "sessions" },
+  { name: "session-limit-over", label: L("session-limit-over"), awayDelayMs: 5 * MIN, cooldownMs: 0, kind: "sessions" },
   { name: "source-broken", label: L("source-broken"), kind: "problems" },
   { name: "auth-failed", label: L("auth-failed"), kind: "problems" },
   { name: "plugin-error", label: L("plugin-error"), kind: "problems" },

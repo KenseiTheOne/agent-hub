@@ -414,7 +414,7 @@ every hub.
 | `effect="<primitive> <args>"`, `href=<url>` | any line | a button that runs a core primitive (section 5) |
 | `action=<id>`, `arg=<value>` | any line | a button that runs your declared action (section 5) |
 | `session=<uuid> pid=<pid>` + `sessionStatus=`, `sessionName=`, … | any line | a line about a Claude Code session; only trusted plugins feed the hub's session registry ([`extension-points.md`](extension-points.md), output table) |
-| `agentSession=<id> pid=<pid>` + `agent=<kind>`, `agentName="…"` | any line | another agent's session (not Claude Code: a CLI agent in a terminal tab) — trusted plugins only; the hub can then switch to its tab with `session.focus <id>` and nothing else (section 5.1) |
+| `agentSession=<id> pid=<pid>` + `agent=<kind>`, `agentName="…"`, `agentCwd="…"` | any line | another agent's session (not Claude Code: a CLI agent in a terminal tab) — trusted plugins only; the hub can then switch to its tab with `session.focus <id>` and nothing else (section 5.1) |
 | `sfimage=<SF Symbol>` | any line | the line icon |
 | `color=` | any line | the title and icon color, nested lines included: `red`, `green`, `blue`, `orange`, `yellow`, `gray`, `purple`, `pink` or `#RRGGBB` (`#light,#dark` — the first is taken) |
 | `iconColor=` | any line | colors only the `sfimage` icon (same palette); the title keeps `color=` or the default |
@@ -640,6 +640,7 @@ checks the arguments itself; the plugin only proposes.
 | `terminal.focus <surfaceId> [workspaceId=…]` | a terminal tab by its UUID (the `surfaceId` of a session record — in practice a cmux surface) — prefer `session.focus` | everyone except `local` |
 | `cmux.focus <surfaceId> [workspaceId=…]` | **deprecated** former name of `terminal.focus`: accepted until the next contract — use `session.focus` | everyone except `local` |
 | `session.interrupt`, `session.stop`, `session.respond`, `session.launch` | — | built-in plugins only |
+| `hook.connect`, `hook.disconnect` | — | nobody: only the hub's own buttons |
 
 Declare what you offer: `<agenthub.effects>open.url,open.file,session.focus</agenthub.effects>` (`open.*` covers both
 `open.` primitives). An effect that is not declared, or not under your tier's ceiling, is dropped with a warning. Lines:
@@ -670,7 +671,9 @@ Your plugin learns session ids from `AGENTHUB_CLAUDE_SESSIONS_FILE` (trusted plu
 
 **Other agents' sessions** (hub 0.1.3+, trusted plugins). A plugin that watches a non-Claude agent (another CLI agent
 running in a terminal tab) puts `agentSession=<id> pid=<pid>` on that agent's line, optionally `agent=<kind>` (`a-z`,
-`0-9`, `-`, up to 32) and `agentName="<name>"` (sanitized, up to 120 characters):
+`0-9`, `-`, up to 32), `agentName="<name>"` (sanitized, up to 120 characters) and `agentCwd="<folder>"` (the agent's working
+folder, absolute or `~/…`: the hub shows its branch, changed files and unpushed commits next to the session; an older hub
+ignores it):
 
 ```
 Refactor auth | agentSession=cx-1 pid=48213 agent=codex agentName="Refactor auth" effect="session.focus cx-1"

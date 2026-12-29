@@ -29,7 +29,7 @@
 import { parseHM } from "./clock.mjs";
 
 // Order — as in the settings.
-export const KINDS = Object.freeze(["sessions", "updates", "problems", "other"]);
+export const KINDS = Object.freeze(["sessions", "finished", "updates", "problems", "other"]);
 export const SECURITY = "security";
 // The plugin rule kind "the plugin's own switch" (plugins.<id>, in settings.json — pluginNotifications.plugins).
 export const PLUGIN_KIND = "plugin";

@@ -67,6 +67,7 @@ threshold picked on its page, once a day, its own switch)):
 | Key | When it is sent |
 |---|---|
 | `session-waiting` (`waiting:<sessionId>` in claude-sessions) | at the Mac — a banner immediately; away — once the human is back or after 5 min, whichever comes first (during quiet hours — the digest); no flap window |
+| `session-finished:<sessionId>`, `session-silent:<sessionId>`, `session-limit-over:<minute of the reset>` (claude-sessions, codex-sessions) | the same timing as `session-waiting`; the last one is one event for all sessions of that limit |
 | `auth-failed` | immediately |
 | `source-broken`, `plugin-error` | once until recovery |
 | `approvals-paused` (source `@hub`) | immediately |
@@ -99,7 +100,8 @@ written only by the app class (the pinned build) via `PUT /settings/notification
 
 | Kind | Core rules | Plugins (`kind=` in the tag) |
 |---|---|---|
-| `sessions` — waiting for an answer / session questions | `session-waiting`, `approvals-paused` | — |
+| `sessions` — a session needs the human | `session-waiting`, `session-silent`, `session-limit-over`, `approvals-paused` | — |
+| `finished` — a session finished a long turn | `session-finished` | — |
 | `updates` — hub and plugin updates | `plugin-update`, `plugin-own-updated`, `hub-update`, `hub-update-ready`, `hub-update-installed`, `hub-update-failed` | — |
 | `problems` — plugin failures and warnings | `source-broken`, `plugin-error`, `auth-failed` (and plugin rules with `kind="problems"`, for example quota) | a rule with `kind="problems"` or a key from the table (`auth-failed`) |
 | `other` — everything else from plugins | `awake-low-battery`; a key without a rule; events of third-party plugins (except community keys with a `kind="plugin"` rule) | a rule without `kind` and without a match in the table |

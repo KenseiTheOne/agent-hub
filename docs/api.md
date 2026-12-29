@@ -216,7 +216,7 @@ Snapshot:
   "lang": {"setting":"system","effective":"en","system":"en","locales":["en-US","de-DE"]},
   "hub": {"home":"/tmp/ahl","testMode":true,"builtinDir":"/tmp/ahl/Builtin","builtin":"copy","cli":"/…/agent-hub/daemon/bin/agenthub"},
   "launchAtLogin": {"setting":true,"launchAgent":"ok"},
-  "notifications": {"enabled":true,"kinds":{"sessions":true,"updates":true,"problems":true,"other":true},
+  "notifications": {"enabled":true,"kinds":{"sessions":true,"finished":true,"updates":true,"problems":true,"other":true},
                     "plugins":[{"id":"builder","title":"Builder","on":false,"labels":["Build won't start"],"legacy":true}],
                     "quiet":{"enabled":true,"start":"23:00","end":"08:00","from":"config"},
                     "security":[{"key":"app-pin-changed","plugin":"@hub","label":"Agent Hub re-pinned"},
@@ -251,6 +251,9 @@ Snapshot:
   "limits": {"actionTimeoutMs": 30000},                                                           // how long one plugin action may run
   "hook": {"installed": true, "lastEventAt": "2026-11-17T10:00:00.000Z",                          // or {"installed":false,"lastEventAt":null,"reason":"no-events", …}
            "installCommand": "claude plugin marketplace add KenseiTheOne/agent-hub && claude plugin install agent-hub@agent-hub"},
+  "hookSetup": {"agents": [{"id":"claude","title":"Claude Code","found":true,"status":"connected","busy":null,             // connecting the hook with a button
+                            "command":"claude plugin marketplace add … && claude plugin install …","disconnectCommand":"claude plugin uninstall … && …",
+                            "last":{"op":"connect","ok":true,"result":"installed","at":"2026-12-29T10:00:00.000Z"}}]},
   "builtinPlugins": [{"id":"quota","title":"Квота","desc":"…","version":"0.5.3","icon":null,"enabled":true,"running":true,
                       "held":null,"requires":[{"name":"Claude Code","url":"https://…","note":"…","check":"~/.claude","present":true}]}],
   "heldPlugins": [{"id":"codex-quota","source":"builtin","reason":"requires",
@@ -277,8 +280,8 @@ no field.
 before the hub kills it, in milliseconds (`config.json` → `plugins.actionTimeoutMs`, 30000 by default; background jobs
 are not bound by it). An older daemon has no field.
 `hook` — the agent hook (Claude Code and Codex share it) as this hub sees it: `{installed, lastEventAt, reason?, installCommand}`. The hub does not
-read Claude Code's settings or its plugin list (the user installs the hook, [`hook.md`](hook.md)), so the answer rests
-on the events themselves: `installed: true` — a verified hook event (`POST /hook` that passed the peer and session
+read Claude Code's settings, so the answer rests on the events themselves (what a press of "Connect" did — `hookSetup`,
+below): `installed: true` — a verified hook event (`POST /hook` that passed the peer and session
 checks) has reached this hub, the last one at `lastEventAt` (ISO 8601; kept across daemon restarts in
 `<home>/hook-seen.json`); `installed: false`, `lastEventAt: null`, `reason: "no-events"` — none ever has: the hook is
 not installed, the daemon does not take its script for the hook (`peer.hookPaths`), or no Claude Code session has run
@@ -288,6 +291,15 @@ be listed here. A hook that was removed later still reads `installed: true` with
 — always present, a string: the command the user runs in a terminal to install the hook for good (the "Permanently"
 commands of [`claude-plugin/README.md`](../claude-plugin/README.md) joined with `&&`); a client shows it as is instead
 of keeping its own copy. An older daemon has no `hook` field.
+`hookSetup` — connecting the hook with a button (the `hook-setup` service, [`hook.md`](hook.md), "Connecting the hook"; an
+older daemon or no service — no field): `agents[]`, one per agent the hook works with (`claude`, `codex`). `found` — its CLI is on
+this Mac (looked for once a minute and on every press); `status` — `unknown` (nothing was pressed and no event came: the hook
+may still be installed), `connected` (a press installed it, no event yet), `active` (an event of this agent came since),
+`disconnected` (a press removed it); `busy` — `connect` | `disconnect` while the CLI runs, otherwise `null`; `command`,
+`disconnectCommand` — the same commands to run by hand; `last` — how the last press ended, `null` — none since the daemon
+started: `{op, ok, result, reason?, at}`, `result` — `installed`, `already-installed`, `removed`, `not-installed` (all four are
+successes) or `failed` with `reason` — `network`, `timeout`, `conflict`, `old-cli`, `no-git`, `permission`, `paused`,
+`not-confirmed`, `failed`; new codes may be added. On every change — the `hook.setup` event.
 `builtinPlugins` — every built-in plugin the last scan found, running or not, sorted by id: `title`, `desc` in the hub
 language, `version`, `icon`, `enabled` (the person's switch, `settings.json → builtinOff`; `PUT /settings/builtin-plugins`
 below), `running`, `held` — why it is not run: `"off"` (turned off), `"requires"` (a declared requirement is missing) or
@@ -392,6 +404,16 @@ last turn. Contract 3: `model` — the session model (`message.model` of the las
 or `command` (a `/model` or `/effort` command after it — it wins over the turn), `metaAt` — the time of the transcript
 record the model and effort came from (the newer of the two, ISO 8601). The source is the same trusted-plugin line
 parameters: `sessionModel=`, `sessionModelSource=`, `sessionEffortSource=`, `sessionAt=`; an unknown value is `null`.
+`workCwd` (hub 0.1.22+) — the folder the session works in now, when that is not `cwd` (where it was started), otherwise
+`null`; `git` is read there first. `turn` (hub 0.1.22+) — `null` or `{startedAt, silentSince, finishedAt, lastMs, outcome, settling, background}`: the running turn began
+at `startedAt` (moved forward by the time it waited for the human); `silentSince` — a working session has written nothing
+since then (sent past 15 min); `finishedAt`, `lastMs` — the last turn that worked 10 min or more ended then and took that
+long, `outcome: "error"` — it stopped on an API error (counted from 1 min); `background` — the turn is over, but the
+session's subagents or a background shell still work (counted as work in `idle`); `settling` — it has just stopped. Times are ISO 8601, unknown ones `null`. `limit` (0.1.22+) — `null` or `{until,
+auto, over}`: the session stands on a usage limit; `until` — when it resets (`null` — not said), `auto` — whether the session
+continues by itself then (`null` — not known), `over` — it has reset and the session still stands (one that continues by itself
+gets 10 min from the reset or from the Mac waking up); it stays for 12 h after the reset, until the session goes on. The source is
+the trusted-plugin line parameters `sessionTurnAt=` … `sessionLimitAuto=` ([`extension-points.md`](extension-points.md)).
 `nameSource` — where the session name comes from (the `sessionNameSource=` parameter; `auto` — a title Claude Code
 composed from the conversation, `derived` — from the folder and branch): `/state` shows the name as is, but an `auto`
 name is not put into `Cache/claude-sessions.json` (`name: null`). These fields and the `Cache/claude-sessions.json` file
@@ -404,10 +426,34 @@ terminal among its ancestors);
 capabilities, focusable, via}` or `null`: what the hub can do in that terminal (`focus`, `read-screen`, `send-text`,
 `send-esc`, `launch`), `via: "bridge"` — through the cmux bridge. The adapter's availability (the cmux bridge) is not
 included — see `bridge` and `terminals`.
+`git` — the state of the working tree the session's folder belongs to (the `git` service), the same field in
+`externalSessions[]`: `{"root":"~/Projects/app","branch":"main"|null,"dirty":5|null,"ahead":2|null,"behind":0|null,
+"upstream":true,"tag":"v1.2.0"|null,"sinceTag":3|null,"sharedWith":["<sessionId>",…]}` or `null` — not a repository, not
+known (yet), not read (below), the service is off; an older daemon has no field. `root` — the top folder of the working
+tree, home-shortened (`git worktree` folders are different trees). `branch` — `null` for a detached HEAD. `dirty` — changed
+files, untracked ones included (a new folder counts as one, a rename as two; submodules only when they point to another
+commit), counted up to 1000 (`1000` means "that many or more"); `null` — the files were not read (too slow, or the
+repository's filters cannot be switched off for certain). `ahead`/`behind` — commits against the local remote-tracking
+branch, **as of the last fetch**: the hub never goes to the network. `upstream: false` — the branch tracks nothing (it was
+not published, or was pushed without `-u`), then both are `null`; `upstream: true` with `null` — the tracked branch is gone.
+`tag`/`sinceTag` — the nearest tag reachable from HEAD and the commits after it. `sharedWith` — other live sessions of
+either list whose folder is in the same working tree; background runs (`claude -p`) are neither counted nor told. It is
+a hint: no notification, no part in `idle`.
+How it is read: once per working tree — when a session appears or changes its folder, when its turn ends, otherwise every
+`services.git.intervalMs` (60 s, at least 10 s) while an event stream is open; a tree git does not read in 3 s is asked
+less and less often (up to 30 min). A repository is not trusted: git runs under `sandbox-exec` without fork, exec, network
+and writes, with its fsmonitor, hooks and filters switched off (`daemon/lib/git.mjs`). With filters off a file whose time
+changed but whose content did not may count as changed until someone's `git status` refreshes the index (LFS). Folders macOS
+guards with a permission prompt — `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive and other cloud storage, other
+volumes — are not entered: `null`. The git is Xcode's or the Command Line Tools' own binary (then Homebrew's), never the
+`/usr/bin/git` shim, so a Mac without the tools gets `null` and no install window. macOS only. Nothing of it is written to
+the journal or to `Cache/claude-sessions.json`. The switch is `services.git.enabled: false`.
 `externalSessions` (hub 0.1.3+, within contract 3) — sessions of other (non-Claude) agents that trusted plugins report
 with `agentSession=<id> pid=<pid>` lines: `[{"sessionId":"cx-1","pid":48213,"startSec":1792600000,"kind":"external",
-"agent":"codex"|null,"name":"Refactor auth"|null,"owner":"<plugin id>","updatedAt":0,"terminal":"iterm2"|null,
-"focusable":true,"terminalInfo":{…}|null}]`. A separate list: `sessions` stays Claude Code only (its consumers and
+"agent":"codex"|null,"name":"Refactor auth"|null,"owner":"<plugin id>","updatedAt":0,"cwd":"~/Projects/app"?,
+"terminal":"iterm2"|null,"focusable":true,"terminalInfo":{…}|null,"status":"busy"|"waiting"|"idle"|null,"turn":{…}|null,
+"limit":{…}|null,"git":{…}|null}]` (`cwd` — only when the plugin gave `agentCwd=`; `status`, `turn`, `limit` (0.1.22+) — as
+in `sessions[]`, `null` when the plugin doesn't report them; `git` — as in `sessions[]`). A separate list: `sessions` stays Claude Code only (its consumers and
 `Cache/claude-sessions.json` see no change). There is no signature check, so the only operation is `session.focus
 <sessionId>` (the "Go to tab" button when `focusable`); interrupt, stop, answers, typing do not apply. An entry goes when
 the line disappears, the process ends (or its pid is reused) or the plugin is removed; updates come as the
@@ -485,8 +531,8 @@ always below the new instance's start, so after a daemon restart the client gets
 | `snapshot` | `{state}` |
 | `plugin` | `{plugin: <plugin state>, status: <worst status>}` — only when the plugin state changed; at most one per 250 ms per plugin (`plugins.emitMinIntervalMs`), the latest state always follows (trailing); the first change after a quiet period, the first frame after an action or a job's end and a change of `jobs` go out at once |
 | `plugin.removed` | `{plugin: id, restart?: true}` — `restart`: the host removed the plugin to restart it (the same id on disk; it comes back with the next `plugin`), this is not a removal; if it does not come back, a `plugin.removed` without `restart` follows |
-| `sessions` | `{sessions: [...]}` |
-| `sessions.external` | `{sessions: [...]}` — the whole `externalSessions` list after a change (non-Claude agent sessions) |
+| `sessions` | `{sessions: [...]}` — the whole `sessions` list after a change, of `sessions[].git` too |
+| `sessions.external` | `{sessions: [...]}` — the whole `externalSessions` list after a change, of `git` too (non-Claude agent sessions) |
 | `estop` | `{on: bool}` |
 | `action` | `{action: id, ok, plugin, primitive, job?}` — `job`: the background job the action started |
 | `job.started` / `job.exited` | `{plugin, actionId, job, pid}` / `{plugin, actionId, job, ok, code, signal, cancelled?}` — a background job (`cancelled`: `cancelled`, `paused`, `plugin-removed`, `plugin-restarted`, `shutdown`) |
@@ -494,6 +540,7 @@ always below the new instance's start, so after a daemon restart the client gets
 | `push.notify` | `{notifyId, title, subtitle, body, plugin, key, digest, actions, href}` — show a macOS notification (the push service, [`daemon/lib/push/README.md`](../daemon/lib/push/README.md)); the shell shows a banner and answers `POST /push/ack`. `actions` — up to 2 banner buttons `[{offer, label, level}]`: the offers of the direct children of the line with `event=` (no typed-input offers), taken from the plugin's current frame when the banner is sent; pressing one is `POST /actions/:offer` exactly like the panel button (not `immediate` — the app's confirmation sheet first). `href` — the click target: the event line's `href=` when `open.url` would accept it (http/https, no credentials), else `null` (click — the plugin page). Both are empty (`[]`, `null`) for hub events, the digest and banners without the row text (untrusted plugins; a community event only with its reviewed rule). An older daemon sends neither: no buttons, click — the plugin page |
 | `secrets.changed` | `{plugin, key, state}` — a declared secret was set or removed in the app (section "Secrets"); never the value |
 | `extensions.changed` | `{extensions: <as in /state>}` — a file in `<home>/Extensions` appeared, changed or disappeared, or an approval, load or revocation happened (below, "Extensions") |
+| `hook.setup` | `{hookSetup: <as in /state>}` — connecting or disconnecting the hook started or ended, the first event came, a CLI appeared or went; app only |
 | `hook.card` / `hook.card.removed` / `hook.paused` | session answer cards, metadata only ([`hook.md`](hook.md)) |
 | `app-pin.changed` | `{appPin: <as in /state>, old: "<fingerprint>"}` — `requirements.app` changed (a build was re-pinned) |
 | `app-pin.path-changed` | `{appPin: <as in /state, with path>, old: "<previous path>"\|null}` — `appPin.path` changed with the same requirement (the bundle the daemon launches); connections are not dropped |
@@ -676,7 +723,7 @@ hub update rewrites, so a built-in turned off stays off when its files are copie
 
 `PUT /settings/notifications` — "Settings → Notifications" (`settings.json → notifications`, 2026-11-09;
 `daemon/lib/push/prefs.mjs`, [`daemon/lib/push/README.md`](../daemon/lib/push/README.md)). The body is a partial edit:
-`{"enabled"?: bool, "kinds"?: {"sessions"|"updates"|"problems"|"other": bool}, "plugins"?: {"<plugin id>": bool},
+`{"enabled"?: bool, "kinds"?: {"sessions"|"finished"|"updates"|"problems"|"other": bool}, "plugins"?: {"<plugin id>": bool},
 "quiet"?: {"enabled"?: bool, "start"?: "HH:MM", "end"?: "HH:MM"}}` → `200 {"notifications": <as in /state>}`. cli and an
 unpinned build — `403`; errors — `400`: `args:body:type|keys`, `args:enabled:type`, `args:kinds:type`, `args:kinds:enum`
 (including `security` — security exceptions cannot be turned off — and the former contract 1 kinds `runs`/`night`),
@@ -1325,6 +1372,7 @@ or an error → `{}` (while paused, handlers are called only for `SessionStart`,
 | `session.stop` | confirmation, app only | `sessionId` | below, [`bridge/README.md`](../bridge/README.md) |
 | `session.launch` | immediate, app only, only from the form (the form is the consent; it says the session uses quota) | `cwd`, `name`, `prompt`, `remote` (default `true`) | below, [`bridge/README.md`](../bridge/README.md) |
 | `session.respond` | immediate, app only (the card itself is the consent) | `requestId`, `decision`, `answers?` | [`hook.md`](hook.md) |
+| `hook.connect`, `hook.disconnect` | confirmation, app only; a plugin cannot offer them | `agent`: `claude` \| `codex` | the hub installs or removes its hook through the agent's CLI ([`hook.md`](hook.md), "Connecting the hook"). The 428 text names the commands and the files they change. The confirmed request answers at once, `200 {ok: true, result: {ok: true, started: true}}`; the outcome — `/state.hookSetup`. Refusals: `409 facts:hook-no-cli` (the CLI is not on this Mac), `facts:hook-busy`, `facts:hook-setup-off` (`services.hook-setup.enabled: false`) |
 | `job.cancel` | immediate, app only | `job` (16 hex, from `plugins[].jobs[].id`) | stop a plugin's background job: SIGTERM to its process group, SIGKILL 2 s later; `409 facts:no-job`. While the hub is paused there is nothing to cancel: the pause stops all jobs |
 
 `session.focus <sessionId>` (contract 3) — switch to the tab of a Claude Code session from the core registry. The
@@ -1423,7 +1471,8 @@ now?, skipped?}`, `extension-denied {path, kind, sha256, status: pending|changed
 `extension-error {path, kind, sha256, error, detail?}`, `extension-approved {path, kind, sha256, pid}`,
 `extension-approve-refused {path, sha256, now, pid}`, `extension-revoked {path, pid}`, and `service-start` of an
 extension service carries `extension: true`; answers — `hook-session`, `hook-session-end`, `hook-card`,
-`hook-answer`, `hook-cancel`, `hook-skip` (`reason`, among them `session-ended` — [`hook.md`](hook.md)), `hook-paused`; bridge — `bridge-op`, `bridge-stale`; quota — `usage-fetch`
+`hook-answer`, `hook-cancel`, `hook-skip` (`reason`, among them `session-ended` — [`hook.md`](hook.md)), `hook-paused`; connecting the hook — `hook-setup-start {op, agent, peer, pid}`, `hook-setup {op, agent, ok, result, reason?, step?,
+code?, detail?, ms}` (`detail` — the CLI's error line without paths); bridge — `bridge-op`, `bridge-stale`; quota — `usage-fetch`
 (when the outcome changes: `ok`, the `error` code, the number of rows), `usage-write-error`, `usage-error`, `usage-demand`
 (`polling` — the service started or stopped polling because a running plugin that reads the file appeared or went; at
 start only `polling: false`); models — `models-fetch` (when the outcome or the list changes: `ok`, the `error` code, the
@@ -1480,7 +1529,7 @@ a fallback to `<Claude config directory>/.credentials.json`, and makes `GET http
 `AGENTHUB_USAGE_FILE` (only builtin, official and own); `<agenthub.watch>$AGENTHUB_USAGE_FILE` runs the plugin right
 after the cache is written (for example, quota). The service polls only while a running trusted plugin declares
 `$AGENTHUB_USAGE_FILE` in `<agenthub.fsRead>`, `<agenthub.watch>` or `<agenthub.fsWrite>` (journal `usage-demand`): with
-quota turned off or not installed there are no requests at all, and the cache stays as it was. The path is given either
+no such plugin running (of the built-ins — quota and spend) there are no requests at all, and the cache stays as it was. The path is given either
 way. `services.usage.onDemand: false` — poll always. The switch is `services.usage.enabled: false`.
 
 `Cache/models.json` (0600, atomic writes; hub 0.1.5) — the Claude models the Claude Code sign-in can use, from the
@@ -1543,6 +1592,11 @@ the usual way — a different `AGENTHUB_HOME` each.
 event (`/state.hook`, `daemon/lib/hook/seen.mjs`). Hook events come with every tool call, so the file is written at
 most once a minute and on a regular stop; a file that cannot be read counts as "no events yet" and is replaced by the
 next write (no `.bad` copy).
+
+`hook-setup.json` (0600, atomic writes) — `{version: 1, agents: {claude: {connectedAt, disconnectedAt, heardAt}, codex: {…}}}`:
+what the presses of "Connect" / "Disconnect" did and when the first event came after them (`/state.hookSetup`,
+`daemon/lib/hook/setup.mjs`). Written on a press and on that first event; a file that cannot be read counts as "nothing pressed
+yet".
 
 `streams.json` (0600, atomic writes) — the live processes of streamable plugins,
 `{streams: [{plugin, pid, pgid, startSec}]}`, rewritten on every start and exit of such a process. A daemon that dies

@@ -1,6 +1,6 @@
-// When the daemon last received a hook event — the only thing the hub knows about whether the Claude Code hook is
-// installed. The hub reads nothing of Claude Code's own settings or plugin list (docs/hook.md: the user installs the
-// hook, the hub does not touch ~/.claude), so /state.hook is built from the events themselves:
+// When the daemon last received a hook event — what /state.hook says about whether the hook is installed. The hub reads
+// nothing of Claude Code's own settings, so the section is built from the events themselves (what a press of "Connect" did
+// is a section of its own, /state.hookSetup — lib/hook/setup.mjs):
 //
 //   { installed: true,  lastEventAt: "<ISO>", installCommand }                    a verified hook event reached this hub
 //                                                                                 (at lastEventAt)
@@ -18,11 +18,12 @@
 // event) and on a regular stop. A file that cannot be read counts as "no events yet" and is replaced by the next write.
 
 import { readJsonFile, writeJsonAtomic } from "../statefile.mjs";
+import { setupCommands } from "./setup.mjs";
 
 export const HOOK_SEEN_FILE = "hook-seen.json";
 // The permanent install of claude-plugin/README.md: the hub's repository is a Claude Code marketplace, the hook is its
 // plugin (the test state-hook-limits compares this line with the README).
-export const HOOK_INSTALL_COMMAND = "claude plugin marketplace add KenseiTheOne/agent-hub && claude plugin install agent-hub@agent-hub";
+export const HOOK_INSTALL_COMMAND = setupCommands("claude", "connect").join(" && ");
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 export class HookSeen {

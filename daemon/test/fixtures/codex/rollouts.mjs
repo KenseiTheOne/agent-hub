@@ -61,8 +61,12 @@ export function writer({ start = "2026-11-22T10:00:00.000Z", old = false } = {})
     taskStarted({ turn, startedAt = Math.floor(t / 1000) }) {
       return push("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: startedAt, model_context_window: 272000, collaboration_mode_kind: "default" });
     },
-    taskComplete({ turn }) {
-      return push("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: SECRET, started_at: 0, completed_at: 0, duration_ms: 1000, time_to_first_token_ms: 100 });
+    // `answer: false` — a turn an error cut short: no last message
+    taskComplete({ turn, answer = true }) {
+      return push("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: answer ? SECRET : null, started_at: 0, completed_at: 0, duration_ms: 1000, time_to_first_token_ms: 100 });
+    },
+    limitError() {
+      return push("event_msg", { type: "error", message: SECRET, codex_error_info: "usage_limit_exceeded" });
     },
     turnAborted({ turn }) {
       return push("event_msg", { type: "turn_aborted", turn_id: turn, reason: "interrupted" });

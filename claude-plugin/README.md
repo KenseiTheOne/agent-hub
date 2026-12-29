@@ -17,7 +17,13 @@ narrow answer, even if the daemon sent more.
 
 Protocol details: [`../docs/hook.md`](../docs/hook.md).
 
-## Installation (done by the user)
+## Installation
+
+**In the hub:** "Connect Claude Code" / "Connect Codex" in the panel or in Settings → Hub service. The hub shows the commands
+and the files they change, asks, and then runs the same commands as below through the agent's own CLI. It does nothing without
+that press and edits no settings itself. "Disconnect" in Settings removes the plugin the same way.
+
+**By hand** — the rest of this section.
 
 Installing changes `~/.claude/plugins`; if you run unattended tools that check the integrity of that folder,
 install between their runs.
@@ -53,7 +59,7 @@ codex plugin add agent-hub@agent-hub
 
 Codex runs a plugin's hooks only after you trust them: the next `codex` start shows **"Hooks need review"** — review
 the five `agenthub-hook` entries and trust them (Codex stores a hash of the hook configuration in `~/.codex/config.toml`
-under `[hooks.state]`). A plugin update that changes `hooks.json` changes that hash, and Codex asks again. Until then
+under `[hooks.state]`). The hub cannot do this for you. A plugin update that changes `hooks.json` changes that hash, and Codex asks again. Until then
 the hooks do not run and Codex works as without the hub.
 
 ## Requirements

@@ -76,11 +76,12 @@ struct PanelBanners: View {
         }
     }
 
-    /// No verified hook event has ever reached this hub (`/state.hook`): a quiet row with the install command.
+    /// No verified hook event has ever reached this hub (`/state.hook`): a quiet row with the buttons that connect the hook
+    /// and the command to copy; once connected — what to do for it to start working (HookViews.swift).
     /// "Dismiss" is remembered per hub; Settings → Hub service keeps saying it.
     @ViewBuilder private var hookMissing: some View {
         if HookText.shows(store.state?.hook, hidden: hookHiddenStore.wrappedValue) {
-            HookNotice(hook: store.state?.hook) { hookHiddenStore.wrappedValue = true }
+            HookNotice(store: store, hook: store.state?.hook) { hookHiddenStore.wrappedValue = true }
         }
     }
 
@@ -221,46 +222,6 @@ enum BridgeText {
         case "session.launch": return launchHelp(store)
         default: return disabledHelp(store)
         }
-    }
-}
-
-/// "The hub hasn't heard from the Claude Code hook": what it means and the command that connects the hook, whole and
-/// selectable, with "Copy" (the hub does not install the hook itself) and "Dismiss".
-struct HookNotice: View {
-    let hook: HookInfo?
-    let hide: () -> Void
-    private let copiedStore = State(initialValue: false)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "link.badge.plus").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.7))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(HookText.title).font(.system(size: 12.5, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                    Text(HookText.detail(hook)).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack(spacing: 8) {
-                Text(HookText.command(hook)).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.white.opacity(0.85))
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.25)))
-                Button(copiedStore.wrappedValue ? tr("Скопировано", "Copied") : tr("Скопировать", "Copy")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(HookText.command(hook), forType: .string)
-                    copiedStore.wrappedValue = true
-                }
-                .buttonStyle(CapsuleStyle(fill: .white, stroke: .clear, text: .black, height: 26, expand: false))
-                Button(NotifyPermissionText.hide, action: hide)
-                    .buttonStyle(CapsuleStyle(fill: Color.white.opacity(0.14), stroke: .clear, text: .white, height: 26, expand: false))
-            }
-            .padding(.leading, 24)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
     }
 }
 

@@ -161,8 +161,9 @@ test("stage 5 primitives are registered with levels, app-only and remoteAllowed"
     // while the hub is paused only open.url/open.file work — this is visible in the snapshot (the shell disables the other buttons)
     for (const n of Object.keys(prims)) assert.equal(prims[n].safeUnderEstop, n === "open.url" || n === "open.file", n);
     // the core knows nothing about external agents: controlling them is done via plugins' declared actions
-    // job.cancel (G6) stops a plugin's own background job — not an external agent
-    for (const n of Object.keys(prims)) assert.match(n, /^(open|terminal|cmux|session|job)\./, n);
+    // job.cancel (G6) stops a plugin's own background job — not an external agent; hook.connect / hook.disconnect
+    // install and remove the hub's own hook, nothing else in the agent
+    for (const n of Object.keys(prims)) assert.match(n, /^(open|terminal|cmux|session|job|hook)\./, n);
     // cmux.focus is a deprecated alias of terminal.focus (until the next contract)
     assert.equal(prims["cmux.focus"].aliasOf, "terminal.focus");
     assert.equal(prims["cmux.focus"].deprecated, true);

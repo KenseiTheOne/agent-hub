@@ -130,7 +130,7 @@ struct SessionsView: View {
     }
 
     private var filtered: [SessionInfo] {
-        SearchFilter.apply(SessionInfo.byAttention(store.sessions), query: search) { [$0.displayName, $0.cwd] }
+        SearchFilter.apply(SessionInfo.byAttention(store.sessions), query: search) { [$0.displayName, $0.folder] }
     }
 }
 
@@ -147,12 +147,14 @@ struct ExternalSessionRow: View {
 
     var body: some View {
         let owner = session.owner.map { store.plugin($0)?.title ?? $0 }
-        let sub = [session.agent, owner.map { tr("от плагина «\($0)»", "via \"\($0)\"") }, session.terminalInfo?.label ?? session.terminal]
+        let sub = [session.state?.label, session.agent, owner.map { tr("от плагина «\($0)»", "via \"\($0)\"") }, session.terminalInfo?.label ?? session.terminal]
             .compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: 10) {
             if let card = waitingCard {
                 StatusGlyph(status: .wait, size: 18, question: card.kind == .question)
                     .tip(tr("Ждёт ответа — карточка выше", "Waiting for an answer — see the card above"))
+            } else if let state = session.state {
+                SessionGlyph(state: state, size: 18)
             } else {
                 Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).frame(width: 18)
             }
@@ -160,6 +162,7 @@ struct ExternalSessionRow: View {
                 Text(session.displayName).font(.system(size: 13, weight: .medium)).lineLimit(1)
                     .reportsTruncation(session.displayName, font: .system(size: 13, weight: .medium))
                 if !sub.isEmpty { Text(sub).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1) }
+                SessionGitLine(store: store, git: session.git)
             }
             Spacer(minLength: 8)
             if let req = store.focusRequest(external: session) {
@@ -176,20 +179,29 @@ struct ExternalSessionRow: View {
     }
 }
 
-/// A session's state as a glyph: waiting, working, idle — the same in the panel's rows and in the popover list.
+/// A session's state as a glyph — the same in the panel's rows and in the popover list. Colour means "look here": orange —
+/// needs the human (waiting, silent, stands after the limit has reset, stopped on an error), green — works; the rest is grey.
 struct SessionGlyph: View {
-    let status: String?
+    let state: SessionState?
     var question = false
     var size: CGFloat = 20
 
     var body: some View {
-        switch status {
-        case "waiting": StatusGlyph(status: .wait, size: size, question: question)
-        case "busy": StatusGlyph(status: .ok, size: size)
-        default:
-            ZStack { Circle().fill(Color.gray); Image(systemName: "minus").font(.system(size: size / 2, weight: .heavy)).foregroundStyle(.white) }
-                .frame(width: size, height: size)
+        switch state {
+        case .waiting: StatusGlyph(status: .wait, size: size, question: question)
+        case .working, .background: disc(HubStatus.ok.color, "bolt.fill")
+        case .silent: disc(HubStatus.wait.color, "bolt.slash.fill")
+        case .limitOver: disc(HubStatus.wait.color, "hourglass")
+        case .failed: disc(HubStatus.wait.color, "exclamationmark")
+        case .limited: disc(.gray, "hourglass")
+        case .finished: disc(.gray, "checkmark")
+        case .idle, .settling, .unknown, nil: disc(.gray, "minus")
         }
+    }
+
+    private func disc(_ color: Color, _ symbol: String) -> some View {
+        ZStack { Circle().fill(color); Image(systemName: symbol).font(.system(size: size / 2, weight: .heavy)).foregroundStyle(.white) }
+            .frame(width: size, height: size)
     }
 }
 
@@ -207,10 +219,11 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            SessionGlyph(status: session.status, question: question)
+            SessionGlyph(state: session.state, question: question)
             VStack(alignment: .leading, spacing: 1) {
                 Text(session.displayName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text([session.stateLabel, terminal?.label, session.cwd].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                Text([session.stateLabel, terminal?.label, session.folder].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                SessionGitLine(store: store, git: session.git)
             }
             Spacer(minLength: 8)
             if session.kind != nil && session.kind != "interactive" {
@@ -229,7 +242,7 @@ struct SessionRow: View {
                     .buttonStyle(CapsuleStyle(height: 26, expand: false)).disabled(store.busyAction != nil || b != nil)
                     .tip(b.map { BridgeText.help($0, primitive: req.primitive, store) } ?? tr("Перейти во вкладку этой сессии", "Go to this session's tab"))
             }
-            if session.status == "busy", has("session.interrupt"), terminal != nil {
+            if session.status == "busy", session.turn?.background != true, has("session.interrupt"), terminal != nil {
                 let b = block("session.interrupt", "send-esc")
                 // a labelled capsule (13.11: the bare hand icon was too small to notice or understand)
                 Button { run("session.interrupt", tr("Прервать ход", "Interrupt the turn")) } label: {

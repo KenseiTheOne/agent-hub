@@ -3,7 +3,7 @@
 //
 // <agenthub.title>Claude Code Сессии</agenthub.title>
 // <agenthub.title lang="en">Claude Code Sessions</agenthub.title>
-// <agenthub.version>0.5.5</agenthub.version>
+// <agenthub.version>0.6.0</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
 // <agenthub.desc>Сессии Claude Code по вкладкам cmux: кто работает, кто ждёт вас, кто оборвался</agenthub.desc>
@@ -12,8 +12,8 @@
 // <agenthub.requires lang="en" name="Claude Code">the agent whose sessions this plugin shows</agenthub.requires>
 // <agenthub.status value="ok" label="Никто не ждёт">Сессии работают или свободны — от вас ничего не нужно</agenthub.status>
 // <agenthub.status value="ok" lang="en" label="No one is waiting">Sessions are working or idle — nothing needed from you</agenthub.status>
-// <agenthub.status value="wait" label="Сессия ждёт вас">Сессия ждёт разрешения или ответа, или оборвалась посреди работы</agenthub.status>
-// <agenthub.status value="wait" lang="en" label="A session needs you">A session is waiting for permission or an answer, or stopped mid-turn</agenthub.status>
+// <agenthub.status value="wait" label="Сессия ждёт вас">Сессия ждёт разрешения или ответа, оборвалась посреди работы или стоит после сброса лимита</agenthub.status>
+// <agenthub.status value="wait" lang="en" label="A session needs you">A session is waiting for permission or an answer, stopped mid-turn, or stands still after its limit has reset</agenthub.status>
 // <agenthub.status value="unknown" label="Не видно сессий">Список сессий не читается — причина в первой строке</agenthub.status>
 // <agenthub.status value="unknown" lang="en" label="Can't see sessions">The session list can't be read — the reason is in the first line</agenthub.status>
 // <agenthub.type>streamable</agenthub.type>
@@ -24,8 +24,10 @@
 // <agenthub.exec>/bin/ps -o pid=,lstart= -p <pid,…> (TZ=UTC) — время старта процесса: pid не переиспользован</agenthub.exec>
 // <agenthub.fsRead>~/.claude/sessions/<pid>.json — подсказка: procStart, status (бывает "shell"), statusUpdatedAt, entrypoint (cli или claude -p); *.key не открываются</agenthub.fsRead>
 // <agenthub.fsRead>~/.cmuxterm/claude-hook-sessions.json — sessionId → surfaceId, workspaceId, agentLifecycle, pidStartSeconds; поля с текстом (lastBody, lastSubtitle, transcriptPath, launchCommand) не используются</agenthub.fsRead>
-// <agenthub.fsRead>~/.claude/projects/*/<sessionId>.jsonl — только модель и effort последнего хода, команды /model и /effort после него и метки ultracode: хвост файла до 512 КБ (до 2 МБ, если в нём нет хода или метки ultracode) или дописанная с прошлого опроса часть до 2 МБ, поля type, model, requestedModel, effort, perTurnEffort, output_config.effort, attachment.type, timestamp и строка вывода локальной команды «Set model to …» / «Set effort level to …»; текст переписки не берётся и не пишется</agenthub.fsRead>
-// <agenthub.fsRead lang="en">~/.claude/projects/*/<sessionId>.jsonl — only the last turn's model and effort, the /model and /effort commands after it and ultracode markers: the file's last 512 KB (up to 2 MB if it holds no turn or no ultracode marker) or the part appended since the last poll, up to 2 MB; fields type, model, requestedModel, effort, perTurnEffort, output_config.effort, attachment.type, timestamp and the local command output line "Set model to …" / "Set effort level to …"; no conversation text is taken or written</agenthub.fsRead>
+// <agenthub.fsRead>~/.claude/projects/*/<sessionId>.jsonl — только модель и effort последнего хода, команды /model и /effort после него, метки ultracode и чем кончился ход (ответ, ошибка API, прерван, лимит): хвост файла до 512 КБ (до 2 МБ, если в нём нет хода или метки ultracode) или дописанная с прошлого опроса часть до 2 МБ, поля type, model, requestedModel, effort, perTurnEffort, output_config.effort, attachment.type, timestamp, cwd, isApiErrorMessage, apiError, quotaLimits.resetsAt, строка вывода локальной команды «Set model to …» / «Set effort level to …», служебная строка Claude Code о продолжении после лимита и начало строки «[Request interrupted by user»; текст переписки не берётся и не пишется</agenthub.fsRead>
+// <agenthub.fsRead lang="en">~/.claude/projects/*/<sessionId>.jsonl — only the last turn's model and effort, the /model and /effort commands after it, ultracode markers and how the turn ended (an answer, an API error, interrupted, a limit): the file's last 512 KB (up to 2 MB if it holds no turn or no ultracode marker) or the part appended since the last poll, up to 2 MB; fields type, model, requestedModel, effort, perTurnEffort, output_config.effort, attachment.type, timestamp, cwd, isApiErrorMessage, apiError, quotaLimits.resetsAt, the local command output line "Set model to …" / "Set effort level to …", Claude Code's own notice about continuing after a limit and the start of a "[Request interrupted by user" line; no conversation text is taken or written</agenthub.fsRead>
+// <agenthub.fsRead>~/.claude/projects/*/<sessionId>/subagents/**/*.jsonl — только время изменения файлов: работают ли субагенты сессии; файлы не открываются</agenthub.fsRead>
+// <agenthub.fsRead lang="en">~/.claude/projects/*/<sessionId>/subagents/**/*.jsonl — modification times only: whether the session's subagents are working; the files are not opened</agenthub.fsRead>
 // <agenthub.effects>cmux.focus,session.focus,session.interrupt,session.stop</agenthub.effects>
 // <agenthub.contract>3</agenthub.contract>
 // <agenthub.icon symbol="terminal" color="#FF9F0A"></agenthub.icon>
@@ -51,6 +53,18 @@ const UUID_RE = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0
 const DIED_KEEP_MS = 30 * 60_000;
 // A "turn running" record older than this after the process died isn't "died mid-turn" but an old trace (reboot).
 const RECENT_MS = 2 * 3_600_000;
+
+// The turn (0.6.0). Thresholds were picked on real transcripts (45 days, 2844 turns): 16% of turns run longer than 10 min;
+// a working session that writes nothing for 15 min happens less than once a day (Bash is cut off at 10 min by default).
+export const FINISH_MIN_MS = 10 * 60_000; // a finished turn is announced when it worked at least this long
+export const ERROR_MIN_MS = 60_000; // …and one that ended with an API error, after this
+export const SETTLE_MS = 20_000; // idle this long — the turn is over (Claude Code may go on by itself right after a turn)
+export const SILENT_MS = 15 * 60_000; // working, but nothing written for this long
+const BACKGROUND_MS = 60_000; // a subagent's file changed within this time — it is working
+const FINISH_EVENT_MS = 30 * 60_000; // how long session-finished stays raised
+const KEEP_MS = 12 * 3_600_000; // how long "finished at 14:05" and "the limit has reset" stay on the session
+const AUTO_GRACE_MS = 10 * 60_000; // a session set to continue by itself gets this long after the reset
+const WAKE_GAP_MS = 60_000; // a longer gap between polls — the Mac slept (or the plugin was down): silence is counted anew
 
 // ---------- helpers ----------
 
@@ -290,7 +304,7 @@ export async function checkAlive(pids, hintsByPid, cmuxBySession) {
 // Memory between polls (streamable — a single process): when a session started waiting, who was busy, who died.
 export function newMemory() {
   // gone — dead ones whose entry has already expired: don't resurrect them from the same stale file
-  return { waitingSince: new Map(), lastBusy: new Map(), died: new Map(), gone: new Set() };
+  return { waitingSince: new Map(), lastBusy: new Map(), died: new Map(), gone: new Set(), turns: new Map(), finished: new Map(), polledAt: null, wakeAt: null };
 }
 
 // Memory survives a plugin restart (hub language change, daemon restart): otherwise a long-cleared "died"
@@ -306,6 +320,8 @@ export function saveMemory(path, mem) {
     lastBusy: [...mem.lastBusy].map(([k, v]) => [k, { ...v, seenAt: Number.isFinite(v.seenAt) ? Math.floor(v.seenAt / 60_000) * 60_000 : v.seenAt }]),
     died: [...mem.died],
     gone: [...mem.gone].slice(-2000),
+    turns: [...mem.turns].map(([k, v]) => [k, { ...v, seenAt: Number.isFinite(v.seenAt) ? Math.floor(v.seenAt / 60_000) * 60_000 : null }]),
+    finished: [...mem.finished],
   };
   const text = JSON.stringify(data);
   if (mem.savedText === text) return false;
@@ -330,6 +346,9 @@ export function loadMemory(path) {
     // sessionId comes from the checked key, not the stored object: it goes into event= and titles unquoted
     for (const [k, v] of pairs(j.lastBusy)) if (v && Number.isInteger(v.pid)) mem.lastBusy.set(k, { ...v, sessionId: k, seenAt: Number.isFinite(v.seenAt) ? v.seenAt : fileAt });
     for (const [k, v] of pairs(j.died)) if (v && typeof v === "object" && Number.isFinite(v.at)) mem.died.set(k, { ...v, sessionId: k, pid: Number.isInteger(v.pid) ? v.pid : null });
+    const ms = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+    for (const [k, v] of pairs(j.turns)) if (v && ms(v.since)) mem.turns.set(k, { since: v.since, waited: ms(v.waited) ?? 0, waitFrom: ms(v.waitFrom), idleSince: ms(v.idleSince), background: v.background === true, seenAt: ms(v.seenAt) });
+    for (const [k, v] of pairs(j.finished)) if (v && ms(v.at) && Number.isFinite(v.ms)) mem.finished.set(k, { at: v.at, ms: v.ms, outcome: v.outcome === "error" ? "error" : null });
     for (const k of Array.isArray(j.gone) ? j.gone : []) if (typeof k === "string" && UUID_RE.test(k)) mem.gone.add(k);
   } catch {}
   return mem;
@@ -367,19 +386,68 @@ const modelName = (v) => {
   const m = v.replace(/\u001b\[[0-9;]*m/g, "").replace(/\s+/g, " ").trim();
   return MODEL_RE.test(m) ? m : null;
 };
+// How the main conversation stands at the end of the file (0.6.0) → end: "ok" (an answer, a new prompt, a tool result) | "error"
+// (an API error record) | "interrupted" (Esc) | "limit" (a usage limit; nothing was said after it) | null (not seen in this
+// piece). For "limit": limitAt, limitUntil (quotaLimits.resetsAt, null — the record has none), limitAuto — whether Claude Code
+// said it continues by itself (true), won't (false) or said nothing (null): its own system/informational line. auto — that
+// line seen without a limit record in this piece (the record was in an earlier one).
+const INTERRUPTED = "[Request interrupted by user";
+const AUTO_ON_RE = /set to continue automatically/i;
+const AUTO_OFF_RE = /will not resume on its own|automatic continue was turned off/i;
+const RESUMED_RE = /continuing (?:automatically|now|shortly)/i;
+const isLimit = (o) => o.apiError === "usage_limit_reached" || o.apiError === "model_requires_usage_credits";
+const newEnd = () => ({ end: null, limitAt: null, limitUntil: null, limitAuto: null, auto: undefined, open: true });
+// One record, from the end of the file backwards; e.open — whether earlier records still matter.
+function noteEnd(e, o) {
+  if (o.isSidechain === true) return;
+  if (o.type === "system" && o.subtype === "informational" && typeof o.content === "string") {
+    const c = o.content.slice(0, 200);
+    if (e.auto !== undefined) return;
+    if (AUTO_ON_RE.test(c)) e.auto = true;
+    else if (AUTO_OFF_RE.test(c)) e.auto = false;
+    else if (RESUMED_RE.test(c) && e.end === null) Object.assign(e, { end: "ok", open: false });
+    if (e.end === "limit" && e.auto !== undefined) Object.assign(e, { limitAuto: e.auto, open: false });
+    return;
+  }
+  if (o.type === "assistant") {
+    if (e.end !== null) {
+      // looking for the notice above a limit record: a limit hit again right away gets no notice of its own
+      if (!o.isApiErrorMessage) e.open = false;
+      return;
+    }
+    if (o.isApiErrorMessage && isLimit(o)) {
+      const sec = o.quotaLimits?.resetsAt;
+      Object.assign(e, { end: "limit", limitAt: Date.parse(tsOf(o)) || null, limitUntil: Number.isFinite(sec) && sec > 0 ? sec * 1000 : null, limitAuto: e.auto ?? null, open: e.auto === undefined });
+    } else Object.assign(e, { end: o.isApiErrorMessage ? "error" : "ok", open: false });
+    return;
+  }
+  if (o.type !== "user" || e.end !== null) return;
+  const c = o.message?.content;
+  const text = typeof c === "string" ? c : Array.isArray(c) && c[0]?.type === "text" && typeof c[0].text === "string" ? c[0].text : "";
+  // local commands (/usage, /rate-limit-options…, !command) say nothing about the turn; another model lifts a model's limit
+  if (/^<(?:local-command|command|bash)-/.test(text)) {
+    if (MODEL_CMD_RE.test(text)) Object.assign(e, { end: "ok", open: false });
+    return;
+  }
+  Object.assign(e, { end: text.startsWith(INTERRUPTED) ? "interrupted" : "ok", open: false });
+}
+const endOf = (e) => ({ end: e.end, limitAt: e.limitAt, limitUntil: e.limitUntil, limitAuto: e.limitAuto, ...(e.end === null && e.auto !== undefined ? { auto: e.auto } : {}) });
+
 export function scanTail(text, { fromStart = false } = {}) {
   const lines = String(text).split("\n");
   if (!fromStart) lines.shift(); // the tail's first line is a fragment
-  const r = { effort: null, effortSource: null, at: null, decided: false, model: null, modelSource: null, modelAt: null, modelDecided: false };
+  const r = { effort: null, effortSource: null, at: null, decided: false, model: null, modelSource: null, modelAt: null, modelDecided: false, cwd: null };
+  const e = newEnd();
   let ultracode;
-  for (let i = lines.length - 1; i >= 0 && (!r.decided || !r.modelDecided || ultracode === undefined); i--) {
+  for (let i = lines.length - 1; i >= 0 && (!r.decided || !r.modelDecided || ultracode === undefined || e.open); i--) {
     const line = lines[i];
-    // a cheap filter before parsing: other records (user, tool_result, …) aren't parsed at all
+    // a cheap filter before parsing: other records aren't parsed at all; user records — only until the turn's end is known
     const isAssistant = line.includes('"assistant"');
     const isRequest = line.includes('"api-request"');
     const isUltra = line.includes('"ultra_effort_');
     const isCmd = line.includes(CMD_PREFIX + "Set ") || line.includes(CMD_PREFIX + "Kept model as");
-    if (!isAssistant && !isRequest && !isUltra && !isCmd) continue;
+    const isEnd = e.open && ((e.end === null && line.includes('"type":"user"')) || line.includes('"informational"'));
+    if (!isAssistant && !isRequest && !isUltra && !isCmd && !isEnd) continue;
     let o;
     try {
       o = JSON.parse(line);
@@ -387,6 +455,9 @@ export function scanTail(text, { fromStart = false } = {}) {
       continue;
     }
     if (!o || typeof o !== "object") continue;
+    if (e.open) noteEnd(e, o);
+    // the folder the session was in at that record (its shell may have moved from the one it was started in)
+    if (r.cwd === null && o.isSidechain !== true && typeof o.cwd === "string" && o.cwd.startsWith("/")) r.cwd = o.cwd.slice(0, 1024);
     if (ultracode === undefined && o.type === "attachment") {
       const t = o.attachment?.type;
       if (t === "ultra_effort_enter") ultracode = true;
@@ -421,17 +492,26 @@ export function scanTail(text, { fromStart = false } = {}) {
         if (m) Object.assign(r, { model: m, modelSource: "turn", modelAt: tsOf(o), modelDecided: true });
       }
       if (!r.decided) {
-        const e = o.perTurnEffort === undefined || o.perTurnEffort === null ? o.effort : o.perTurnEffort;
+        const lvl = o.perTurnEffort === undefined || o.perTurnEffort === null ? o.effort : o.perTurnEffort;
         r.decided = true;
-        if (typeof e === "string" && EFFORTS.includes(e)) Object.assign(r, { effort: e, effortSource: "turn", at: tsOf(o) });
+        if (typeof lvl === "string" && EFFORTS.includes(lvl)) Object.assign(r, { effort: lvl, effortSource: "turn", at: tsOf(o) });
       }
     } else if (o.type === "api-request" && !r.decided) {
-      const e = o.params?.output_config?.effort;
+      const lvl = o.params?.output_config?.effort;
       r.decided = true;
-      if (typeof e === "string" && EFFORTS.includes(e)) Object.assign(r, { effort: e, effortSource: "turn", at: tsOf(o) });
+      if (typeof lvl === "string" && EFFORTS.includes(lvl)) Object.assign(r, { effort: lvl, effortSource: "turn", at: tsOf(o) });
     }
   }
-  return { ...r, ultracode: ultracode ?? null };
+  return { ...r, ultracode: ultracode ?? null, ...endOf(e) };
+}
+
+// The turn's end after an appended piece: what the piece says, otherwise the previous state; a limit hit again without a notice
+// of its own keeps the previous limit's answer, and a notice that came without its record belongs to the previous limit.
+function mergeEnd(r, keep) {
+  const was = { end: keep.end ?? null, limitAt: keep.limitAt ?? null, limitUntil: keep.limitUntil ?? null, limitAuto: keep.limitAuto ?? null };
+  if (r.end === null) return was.end === "limit" && r.auto !== undefined ? { ...was, limitAuto: r.auto } : was;
+  const now = { end: r.end, limitAt: r.limitAt, limitUntil: r.limitUntil, limitAuto: r.limitAuto };
+  return now.end === "limit" && now.limitAuto === null && was.end === "limit" ? { ...now, limitAuto: was.limitAuto } : now;
 }
 
 // The same without the internal decided: { effort, ultracode, at }.
@@ -483,6 +563,8 @@ export function effortOfFile(path, size, prev = null) {
       modelAt: r.modelDecided ? r.modelAt : (keep.modelAt ?? null),
       modelDecided: r.modelDecided || keep.modelDecided === true,
       ultracode: r.ultracode ?? keep.ultracode,
+      cwd: r.cwd ?? keep.cwd ?? null,
+      ...mergeEnd(r, keep),
     };
   }
   let t = readTail(path, TAIL_MAX, { size });
@@ -509,9 +591,12 @@ export function newEffortCache() {
 // (level, ultracode, turn time). Rewritten only when the result or the path changes, not the file size:
 // from a stale size the next run reads the appended part (or the tail) and carries ultracode over.
 // Version 2 (contract 3): also the model, where the model and effort came from (turn or command) and the model record's time. A version 1
-// cache is read as is (it has no model — the next tail read finds it: size/mtime are reset).
+// cache is read as is (it has no model — the next tail read finds it: size/mtime are reset). 0.6.0 added the folder and how the
+// turn ended and the limit; the version stays 2 so that the previous
+// release can still read the file after a rollback; an entry without "end" is from before and is re-read the same way.
 const EFFORT_VERSION = 2;
-const R_KEYS = ["effort", "effortSource", "ultracode", "at", "decided", "model", "modelSource", "modelAt", "modelDecided"];
+const ENDS = ["ok", "error", "interrupted", "limit"];
+const R_KEYS = ["effort", "effortSource", "ultracode", "at", "decided", "model", "modelSource", "modelAt", "modelDecided", "cwd", "end", "limitAt", "limitUntil", "limitAuto"];
 const effortKey = (cache) => JSON.stringify([...cache.results].map(([k, v]) => [k, v.path, ...R_KEYS.map((x) => v.r[x] ?? null)]));
 export function saveEffortCache(path, cache) {
   const key = effortKey(cache);
@@ -528,13 +613,14 @@ export function loadEffortCache(path) {
   const cache = newEffortCache();
   try {
     const j = JSON.parse(readFileSync(path, "utf8"));
-    if ((j?.version !== EFFORT_VERSION && j?.version !== 1) || !Array.isArray(j.results)) return cache;
-    const v1 = j.version === 1;
+    if ((j?.version !== 1 && j?.version !== EFFORT_VERSION) || !Array.isArray(j.results)) return cache;
     for (const e of j.results) {
       if (!Array.isArray(e) || e.length !== 2 || typeof e[0] !== "string" || !UUID_RE.test(e[0])) continue;
       const v = e[1];
       if (!v || typeof v.path !== "string" || !v.path.endsWith(`${e[0]}.jsonl`) || !Number.isFinite(v.size) || !Number.isFinite(v.mtimeMs) || !v.r) continue;
+      const old = !("end" in v.r) || !("cwd" in v.r);
       const iso = (x) => (typeof x === "string" && Number.isFinite(Date.parse(x)) ? x : null);
+      const num = (x) => (Number.isFinite(x) && x > 0 ? x : null);
       const src = (x) => (x === "turn" || x === "command" ? x : null);
       const r = {
         effort: EFFORTS.includes(v.r.effort) ? v.r.effort : null,
@@ -546,9 +632,14 @@ export function loadEffortCache(path) {
         modelSource: src(v.r.modelSource),
         modelAt: iso(v.r.modelAt),
         modelDecided: v.r.modelDecided === true,
+        cwd: typeof v.r.cwd === "string" && v.r.cwd.startsWith("/") ? v.r.cwd : null,
+        end: ENDS.includes(v.r.end) ? v.r.end : null,
+        limitAt: num(v.r.limitAt),
+        limitUntil: num(v.r.limitUntil),
+        limitAuto: v.r.limitAuto === true || v.r.limitAuto === false ? v.r.limitAuto : null,
       };
-      // a version 1 cache doesn't know the model: size 0 — the next poll re-reads the tail (ultracode carries over from r)
-      cache.results.set(e[0], { path: v.path, size: v1 ? 0 : v.size, mtimeMs: v1 ? 0 : v.mtimeMs, r });
+      // an older cache doesn't know the model or the turn's end: size 0 — the next poll re-reads the tail (ultracode carries over from r)
+      cache.results.set(e[0], { path: v.path, size: old ? 0 : v.size, mtimeMs: old ? 0 : v.mtimeMs, r });
     }
     cache.savedKey = effortKey(cache);
   } catch {}
@@ -605,7 +696,7 @@ export function attachEffort(sessions, { home = homedir(), cache, nowMs = Date.n
       try {
         r = effortOfFile(path, st.size, prev);
       } catch {
-        r = { effort: null, effortSource: null, ultracode: null, at: null, decided: false, model: null, modelSource: null, modelAt: null, modelDecided: false };
+        r = { effort: null, effortSource: null, ultracode: null, at: null, decided: false, model: null, modelSource: null, modelAt: null, modelDecided: false, end: null, limitAt: null, limitUntil: null, limitAuto: null };
       }
       cache.results.set(s.sessionId, { path, size: st.size, mtimeMs: st.mtimeMs, r });
     }
@@ -616,10 +707,125 @@ export function attachEffort(sessions, { home = homedir(), cache, nowMs = Date.n
     s.model = r.model ?? null;
     s.modelSource = r.modelSource ?? null;
     s.modelAt = r.modelAt ?? null;
+    s.transcript = path;
+    s.writtenAt = st.mtimeMs;
+    s.end = r.end ?? null;
+    s.workCwd = r.cwd ?? null;
+    if (r.end === "limit") s.limit = { at: r.limitAt ?? null, until: r.limitUntil ?? null, auto: r.limitAuto ?? null };
   }
   for (const k of [...cache.results.keys()]) if (!live.has(k)) cache.results.delete(k);
   for (const k of [...cache.paths.keys()]) if (!live.has(k)) cache.paths.delete(k);
   if (cache.misses.size > 500) cache.misses.clear();
+  return sessions;
+}
+
+// ---------- the turn: how long, silent, finished, on a limit (0.6.0) ----------
+
+// When the session's subagents last wrote (epoch ms) or 0: <sessionId>/subagents/*.jsonl and …/workflows/<run>/*.jsonl next to
+// the transcript. Only modification times; asked for a session that looks silent or has just stopped, not on every poll.
+export function subagentsAt(transcript) {
+  if (typeof transcript !== "string" || !transcript.endsWith(".jsonl")) return 0;
+  let newest = 0;
+  const walk = (dir, depth) => {
+    let list = [];
+    try {
+      list = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const d of list) {
+      if (d.isDirectory()) {
+        if (depth < 2) walk(join(dir, d.name), depth + 1);
+      } else if (d.name.endsWith(".jsonl")) {
+        try {
+          newest = Math.max(newest, statSync(join(dir, d.name)).mtimeMs);
+        } catch {}
+      }
+    }
+  };
+  walk(join(transcript.slice(0, -6), "subagents"), 0);
+  return newest;
+}
+
+// Fills in, for sessions a human drives (background runs have their own runner and their own result):
+//   turnAt      — a working or waiting session: when the turn began, moved forward by the time it waited for the human and the
+//                 time the Mac slept
+//   silentSince — working, but nothing was written to its files for SILENT_MS (a question to the human is "waiting", not this)
+//   background  — the turn is over, but the session's subagents or a background shell are still working
+//   settling    — it has just stopped: finished or not is known in SETTLE_MS
+//   finishedAt, turnMs, outcome — the last turn that worked FINISH_MIN_MS or ended with an API error
+//   limitState  — "on" (stands on a limit) | "over" (the limit has reset, the session still stands); s.limit is dropped when old
+//
+// A background shell: `claude agents` calls such a session "busy" while its session file says "shell" — the turn is over (a dev
+// server may run for days), so it is announced and closed at once. Subagents are the turn's own work: it goes on until they stop.
+export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {}) {
+  const first = mem.polledAt === null;
+  const gap = first ? 0 : nowMs - mem.polledAt;
+  if (first || gap > WAKE_GAP_MS || gap < 0) mem.wakeAt = nowMs;
+  mem.polledAt = nowMs;
+  for (const [id, t] of mem.turns) {
+    // the plugin was down: whether this is still the same turn can't be told
+    if (first && nowMs - (t.seenAt ?? 0) > 2 * WAKE_GAP_MS) mem.turns.delete(id);
+    // the Mac slept: nobody worked (a session waiting for the human counts this time itself)
+    else if (gap > WAKE_GAP_MS && !t.waitFrom) t.waited += gap;
+    t.seenAt = nowMs;
+  }
+  const seen = new Set();
+  for (const s of sessions) {
+    seen.add(s.sessionId);
+    if (!inTerminal(s)) {
+      delete s.limit;
+      continue;
+    }
+    if (s.limit) {
+      const { at, until, auto } = s.limit;
+      const from = until ?? at;
+      // one that continues by itself gets its time from the reset or from the Mac waking up after it
+      const due = until === null ? Infinity : auto === true ? Math.max(until, mem.wakeAt) + AUTO_GRACE_MS : until;
+      if (from === null || nowMs - from > KEEP_MS) delete s.limit;
+      else s.limitState = nowMs >= due ? "over" : "on";
+    }
+    const changedAt = Number.isFinite(s.statusUpdatedAt) && s.statusUpdatedAt <= nowMs ? s.statusUpdatedAt : null;
+    const shell = s.hintStatus === "shell" && s.status !== "waiting";
+    let turn = mem.turns.get(s.sessionId);
+    if (turn && s.status !== "waiting" && turn.waitFrom) {
+      turn.waited += Math.max(0, nowMs - turn.waitFrom);
+      turn.waitFrom = null;
+    }
+    if (shell) s.background = true;
+    if (s.status === "busy" && !shell) {
+      if (!turn) mem.turns.set(s.sessionId, (turn = { since: changedAt ?? nowMs, waited: 0, waitFrom: null, idleSince: null, background: false, seenAt: nowMs }));
+      turn.idleSince = null;
+      turn.background = false;
+      mem.finished.delete(s.sessionId);
+      s.turnAt = turn.since + turn.waited;
+      if (s.limit) continue; // standing on a limit is not silence
+      let active = Math.max(turn.since, s.writtenAt || 0, changedAt || 0, mem.wakeAt || 0);
+      if (nowMs - active >= SILENT_MS) active = Math.max(active, subagents(s.transcript));
+      if (s.transcript && nowMs - active >= SILENT_MS) s.silentSince = active;
+    } else if (s.status === "waiting") {
+      if (!turn) continue;
+      turn.waitFrom ??= Math.max(turn.since, s.waitingSince || nowMs);
+      turn.idleSince = null;
+      s.turnAt = turn.since + turn.waited;
+    } else if (turn && (shell || s.status === "idle")) {
+      turn.idleSince ??= changedAt !== null && changedAt > turn.since ? changedAt : nowMs;
+      if (s.limit || s.end === "interrupted") mem.turns.delete(s.sessionId);
+      else if (!shell && nowMs - subagents(s.transcript) < BACKGROUND_MS) s.background = turn.background = true;
+      else if (nowMs - turn.idleSince < SETTLE_MS) s.settling = true;
+      else {
+        const at = turn.background ? nowMs : turn.idleSince;
+        const ms = Math.max(0, at - turn.since - turn.waited);
+        const failed = s.end === "error";
+        if (ms >= (failed ? ERROR_MIN_MS : FINISH_MIN_MS)) mem.finished.set(s.sessionId, { at, ms, outcome: failed ? "error" : null });
+        mem.turns.delete(s.sessionId);
+      }
+    }
+    const f = mem.finished.get(s.sessionId);
+    if (f && nowMs - f.at > KEEP_MS) mem.finished.delete(s.sessionId);
+    else if (f) Object.assign(s, { finishedAt: f.at, turnMs: f.ms, outcome: f.outcome, justFinished: nowMs - f.at <= FINISH_EVENT_MS });
+  }
+  for (const m of [mem.turns, mem.finished]) for (const k of [...m.keys()]) if (!seen.has(k)) m.delete(k);
   return sessions;
 }
 
@@ -644,7 +850,7 @@ export function merge({ agents, hints, cmux, alive, mem, nowMs }) {
     for (const a of agents.sessions) {
       const h = hints.hints.get(a.pid);
       const own = h && h.sessionId === a.sessionId;
-      sessions.push(bind({ ...a, source: "agents", statusUpdatedAt: own ? h.statusUpdatedAt : null, entrypoint: own ? h.entrypoint || null : null, nameSource: own ? h.nameSource ?? null : null, hasFile: Boolean(own) }));
+      sessions.push(bind({ ...a, source: "agents", statusUpdatedAt: own ? h.statusUpdatedAt : null, entrypoint: own ? h.entrypoint || null : null, nameSource: own ? h.nameSource ?? null : null, hintStatus: own ? h.status : null, hasFile: Boolean(own) }));
       seen.add(a.sessionId);
     }
   }
@@ -741,6 +947,8 @@ export const T = {
     min: (m) => (m < 1 ? "меньше минуты" : m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${pad2(m % 60)} мин`),
     headWaiting: (n) => `${n} ${pl.ru(n, "сессия ждёт", "сессии ждут", "сессий ждут")} вас`,
     headDied: (n) => `${n} ${pl.ru(n, "сессия оборвалась", "сессии оборвались", "сессий оборвались")}`,
+    headOver: (n) => `Лимит снят: ${n} ${pl.ru(n, "сессия стоит", "сессии стоят", "сессий стоят")}`,
+    headLimit: (n) => `${n} ${pl.ru(n, "сессия", "сессии", "сессий")} на лимите`,
     headBusy: (n) => `${n} ${pl.ru(n, "работает", "работают", "работают")}, ждущих нет`,
     headIdle: "Все свободны",
     headNone: "Сессий нет",
@@ -765,15 +973,24 @@ export const T = {
     },
     tileWaiting: (n) => `${n} ${pl.ru(n, "ждёт", "ждут", "ждут")}`,
     tileDied: (n) => `${n} оборв.`,
+    tileOver: (n) => `${n} ${pl.ru(n, "стоит", "стоят", "стоят")}`,
+    tileLimit: (n) => `${n} на лимите`,
     tileBusy: (n) => `${n} в работе`,
     alsoBusy: (n) => ` · ${n} в работе`,
-    tileShort: { waiting: (n) => `${n} ждёт`, died: (n) => `${n} оборв.`, busy: (n) => `${n} раб.` },
+    tileShort: { waiting: (n) => `${n} ждёт`, died: (n) => `${n} оборв.`, over: (n) => `${n} стоит`, busy: (n) => `${n} раб.` },
     tileIdle: (n) => `${n} ${pl.ru(n, "свободна", "свободны", "свободны")}`,
     unnamed: (id) => `сессия ${id}`,
     waitFor: { permission: "разрешения", question: "ответа на вопрос", input: "вашего сообщения" },
     waiting: (wf) => (wf ? `ждёт ${wf}` : "ждёт вас"),
     busy: "работает",
+    working: (d) => `работает · ${d}`,
+    silent: (d) => `молчит ${d}`,
     idle: "свободна",
+    background: "ход закончен, фоновая работа идёт",
+    finished: (at, d) => `закончила в ${at} · работала ${d}`,
+    failed: (at) => `остановилась на ошибке API в ${at}`,
+    limit: (at, auto) => `${at ? `на лимите до ${at}` : "упёрлась в лимит модели"}${auto === true ? " · продолжит сама" : auto === false ? " · сама не продолжит" : ""}`,
+    limitOver: (auto) => (auto === true ? "лимит снят, но сама не продолжила" : "лимит снят, можно продолжать"),
     unknown: "состояние неизвестно",
     tagBackground: (k) => `фоновая (${k})`,
     tagNoTab: "не во вкладке cmux",
@@ -799,6 +1016,8 @@ export const T = {
     min: (m) => (m < 1 ? "under a minute" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad2(m % 60)} min`),
     headWaiting: (n) => `${n} ${pl.en(n, "session needs", "sessions need")} you`,
     headDied: (n) => `${n} ${pl.en(n, "session", "sessions")} stopped mid-turn`,
+    headOver: (n) => `Limit reset: ${n} ${pl.en(n, "session stands", "sessions stand")} still`,
+    headLimit: (n) => `${n} ${pl.en(n, "session", "sessions")} on the limit`,
     headBusy: (n) => `${n} working, none waiting`,
     headIdle: "All idle",
     headNone: "No sessions",
@@ -821,15 +1040,24 @@ export const T = {
     },
     tileWaiting: (n) => `${n} waiting`,
     tileDied: (n) => `${n} stopped`,
+    tileOver: (n) => `${n} stalled`,
+    tileLimit: (n) => `${n} on limit`,
     tileBusy: (n) => `${n} working`,
     alsoBusy: (n) => ` · ${n} working`,
-    tileShort: { waiting: (n) => `${n} wait`, died: (n) => `${n} stop`, busy: (n) => `${n} run` },
+    tileShort: { waiting: (n) => `${n} wait`, died: (n) => `${n} stop`, over: (n) => `${n} stall`, busy: (n) => `${n} run` },
     tileIdle: (n) => `${n} idle`,
     unnamed: (id) => `session ${id}`,
     waitFor: { permission: "permission", question: "an answer", input: "your message" },
     waiting: (wf) => (wf ? `waiting for ${wf}` : "needs you"),
     busy: "working",
+    working: (d) => `working · ${d}`,
+    silent: (d) => `silent for ${d}`,
     idle: "idle",
+    background: "turn over, background work is running",
+    finished: (at, d) => `finished at ${at} · worked ${d}`,
+    failed: (at) => `stopped on an API error at ${at}`,
+    limit: (at, auto) => `${at ? `on the limit until ${at}` : "hit the model's limit"}${auto === true ? " · continues by itself" : auto === false ? " · won't continue by itself" : ""}`,
+    limitOver: (auto) => (auto === true ? "the limit has reset, but it hasn't continued" : "the limit has reset, ready to continue"),
     unknown: "status unknown",
     tagBackground: (k) => `background (${k})`,
     tagNoTab: "not in a cmux tab",
@@ -887,6 +1115,12 @@ const label = (s, lang = "ru") => clean(s.name || (s.cwd ? basename(s.cwd) : "")
 
 const fmtDurL = (ms, lang) => T[lang].min(Math.max(0, Math.floor(ms / 60_000)));
 
+// "14:05"; another day — with the date.
+function clock(ms, nowMs, lang) {
+  const d = new Date(ms);
+  return d.toDateString() === new Date(nowMs).toDateString() || Math.abs(ms - nowMs) < 12 * 3_600_000 ? `${pad2(d.getHours())}:${pad2(d.getMinutes())}` : fmtDateTime(ms, lang);
+}
+
 function sessionLine(s, nowMs, lang = "ru") {
   const L = T[lang];
   const p = [`session=${s.sessionId}`, `pid=${s.pid}`];
@@ -896,6 +1130,7 @@ function sessionLine(s, nowMs, lang = "ru") {
   if (s.name) p.push(`sessionName=${q(s.name)}`);
   if (s.name && s.nameSource) p.push(`sessionNameSource=${s.nameSource}`);
   if (s.cwd) p.push(`sessionCwd=${q(homeShort(s.cwd))}`);
+  if (s.workCwd && s.workCwd !== s.cwd) p.push(`sessionWorkCwd=${q(homeShort(s.workCwd))}`);
   if (s.surfaceId) p.push(`surfaceId=${s.surfaceId}`);
   if (s.workspaceId) p.push(`workspaceId=${s.workspaceId}`);
   if (s.effort && EFFORTS.includes(s.effort)) p.push(`sessionEffort=${s.effort}`);
@@ -907,13 +1142,42 @@ function sessionLine(s, nowMs, lang = "ru") {
   if (s.effort && s.effortSource) p.push(`sessionEffortSource=${s.effortSource}`);
   const at = [s.effortAt, s.modelAt].filter((x) => typeof x === "string" && Number.isFinite(Date.parse(x))).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
   if (at) p.push(`sessionAt=${at}`);
+  // the turn and the limit (0.6.0) — the core puts them into the registry (sessions[].turn, sessions[].limit)
+  const iso = (ms) => new Date(ms).toISOString();
+  if (s.turnAt) p.push(`sessionTurnAt=${iso(s.turnAt)}`);
+  if (s.silentSince) p.push(`sessionSilentSince=${iso(s.silentSince)}`);
+  if (s.finishedAt) p.push(`sessionFinishedAt=${iso(s.finishedAt)}`, `sessionTurnMs=${Math.round(s.turnMs)}`);
+  if (s.finishedAt && s.outcome) p.push(`sessionOutcome=${s.outcome}`);
+  if (s.settling) p.push(`sessionSettling=true`);
+  if (s.background) p.push("sessionBackground=true");
+  if (s.limit) p.push(`sessionLimitUntil=${s.limit.until ? iso(s.limit.until) : "unknown"}`);
+  if (s.limit && s.limit.auto !== null) p.push(`sessionLimitAuto=${s.limit.auto}`);
+  if (s.limitState === "over") p.push("sessionLimitOver=true");
   let text;
   if (s.status === "waiting") {
     text = `${label(s, lang)} — ${L.waiting(waitingText(s.waitingFor, lang))} · ${fmtDurL(nowMs - (s.waitingSince || nowMs), lang)}`;
     p.push("status=wait", `event=waiting:${s.sessionId}`, "sfimage=hand.raised", "color=orange");
-  } else if (s.status === "busy") {
-    text = `${label(s, lang)} — ${L.busy}`;
-    p.push("sfimage=bolt.fill");
+  } else if (s.limitState === "over") {
+    // one event for all sessions of the same limit: they all stand still from the same minute
+    text = `${label(s, lang)} — ${L.limitOver(s.limit.auto)}`;
+    p.push("status=wait", `event=session-limit-over:${Math.round(s.limit.until / 60_000)}`, "sfimage=hourglass", "color=orange");
+  } else if (s.limitState === "on") {
+    text = `${label(s, lang)} — ${L.limit(s.limit.until ? clock(s.limit.until, nowMs, lang) : null, s.limit.auto)}`;
+    p.push("sfimage=hourglass");
+  } else if (s.status === "busy" && !s.background) {
+    text = `${label(s, lang)} — ${s.turnAt && nowMs - s.turnAt >= 60_000 ? L.working(fmtDurL(nowMs - s.turnAt, lang)) : L.busy}`;
+    if (s.silentSince) {
+      text += `, ${L.silent(fmtDurL(nowMs - s.silentSince, lang))}`;
+      p.push(`event=session-silent:${s.sessionId}`, "sfimage=bolt.slash", "color=orange");
+    } else p.push("sfimage=bolt.fill");
+  } else if (s.background && !s.finishedAt) {
+    text = `${label(s, lang)} — ${L.background}`;
+    p.push("sfimage=gearshape");
+  } else if (s.finishedAt) {
+    const when = clock(s.finishedAt, nowMs, lang);
+    text = `${label(s, lang)} — ${s.outcome === "error" ? L.failed(when) : L.finished(when, fmtDurL(s.turnMs, lang))}`;
+    if (s.justFinished) p.push(`event=session-finished:${s.sessionId}`);
+    p.push(s.outcome === "error" ? "sfimage=exclamationmark.circle" : "sfimage=checkmark.circle");
   } else if (s.status === "idle") {
     text = `${label(s, lang)} — ${L.idle}`;
     p.push("sfimage=moon");
@@ -955,9 +1219,11 @@ export function render({ sessions, died, problems, agentsOk, hintsCount = 0, bin
   const L = T[lang] || T.ru;
   const brokenText = problems.length ? L.broken[brokenKind(problems)] : null;
   const waiting = sessions.filter((s) => s.status === "waiting").length;
-  const busy = sessions.filter((s) => s.status === "busy").length;
+  const over = sessions.filter((s) => s.status !== "waiting" && s.limitState === "over").length;
+  const limited = sessions.filter((s) => s.status !== "waiting" && s.limitState === "on").length;
+  const busy = sessions.filter((s) => s.status === "busy" && !s.background && !s.limitState).length;
   const broken = problems.length > 0;
-  let status = waiting || died.length ? "wait" : "ok";
+  let status = waiting || died.length || over ? "wait" : "ok";
   if (broken && status === "ok") status = "unknown";
   let head;
   let tile;
@@ -968,8 +1234,10 @@ export function render({ sessions, died, problems, agentsOk, hintsCount = 0, bin
   const tileBoth = (k, n) => `${L.tileShort[k](n)} · ${L.tileShort.busy(busy)}`;
   if (waiting) [head, tile] = [L.headWaiting(waiting) + also, busy ? tileBoth("waiting", waiting) : L.tileWaiting(waiting)];
   else if (died.length) [head, tile] = [L.headDied(died.length) + also, busy ? tileBoth("died", died.length) : L.tileDied(died.length)];
+  else if (over) [head, tile] = [L.headOver(over) + also, busy ? tileBoth("over", over) : L.tileOver(over)];
   else if (!agentsOk && broken && !sessions.length) [head, tile] = [brokenText, "?"];
   else if (busy) [head, tile] = [L.headBusy(busy), L.tileBusy(busy)];
+  else if (limited) [head, tile] = [L.headLimit(limited), L.tileLimit(limited)];
   else if (sessions.length) [head, tile] = [L.headIdle, L.tileIdle(sessions.length)];
   else [head, tile] = [L.headNone, "0"];
   // The header itself names the corruption reason — the event is on it, and the body has only details the header lacks.
@@ -995,7 +1263,8 @@ export function render({ sessions, died, problems, agentsOk, hintsCount = 0, bin
   }
   for (const s of sessions) {
     out.push(sessionLine(s, nowMs, lang));
-    if (s.cwd) out.push(`--${L.folder(clean(basename(s.cwd), 60))}`);
+    const folder = s.workCwd || s.cwd;
+    if (folder) out.push(`--${L.folder(clean(basename(folder), 60))}`);
     if (s.model) out.push(`--${L.model(clean(s.model, 64), s.modelSource === "command")}`);
     if (s.effort || s.ultracode) out.push(`--${L.effort(s.effort, s.ultracode === true, s.effortSource === "command")}`);
     out.push(`--${L.detailsTitle} | details=true`);
@@ -1013,7 +1282,7 @@ export function render({ sessions, died, problems, agentsOk, hintsCount = 0, bin
       }
       // Non-interactive ones (claude -p, SDK) aren't interrupted or stopped from here: their runner has its own graceful stop.
       if (inTerminal(s)) {
-        if (s.status === "busy") out.push(`--${L.interrupt} | effect="session.interrupt ${s.sessionId}" sfimage=escape`);
+        if (s.status === "busy" && !s.background) out.push(`--${L.interrupt} | effect="session.interrupt ${s.sessionId}" sfimage=escape`);
         out.push(`--${L.stop} | effect="session.stop ${s.sessionId}" sfimage=stop.circle`);
       }
     }
@@ -1053,6 +1322,7 @@ export async function poll({ home = homedir(), mem, nowMs = Date.now(), effortCa
   const alive = await checkAlive(pids, hints.hints, bindings);
   const merged = merge({ agents, hints, cmux, alive, mem, nowMs });
   if (effortCache) attachEffort(merged.sessions, { home, cache: effortCache, nowMs });
+  trackTurns(merged.sessions, mem, nowMs);
   return render({ ...merged, hintsCount: hints.count, bindingsCount: bindings.size }, nowMs, envLang());
 }
 

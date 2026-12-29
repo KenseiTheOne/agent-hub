@@ -777,3 +777,283 @@ test("claude-sessions: a session the cmux file doesn't list — session.focus by
   const head = readFileSync(FILE, "utf8").split("\n").slice(0, 40).join("\n");
   assert.match(head, /<agenthub\.effects>cmux\.focus,session\.focus,session\.interrupt,session\.stop<\/agenthub\.effects>/);
 });
+
+// ---------- the turn (0.6.0) ----------
+
+const MIN = 60_000;
+const T0 = Date.parse("2026-12-29T10:00:00.000Z");
+const ts = (ms) => new Date(ms).toISOString();
+const asst = (ms, extra = {}) => JSON.stringify({ type: "assistant", timestamp: ts(ms), effort: "high", message: { model: "claude-opus-5-5", content: [{ type: "text", text: "PRIVATE" }] }, ...extra });
+const user = (ms, content, extra = {}) => JSON.stringify({ type: "user", timestamp: ts(ms), message: { role: "user", content }, ...extra });
+const RESET = Date.parse("2026-12-29T15:00:00.000Z");
+const limitRec = (ms, extra = {}) => asst(ms, { isApiErrorMessage: true, error: "rate_limit", apiError: "usage_limit_reached", quotaLimits: { status: "rejected", resetsAt: RESET / 1000, rateLimitType: "five_hour" }, ...extra });
+const notice = (ms, content) => JSON.stringify({ type: "system", subtype: "informational", timestamp: ts(ms), content });
+const AUTO_ON = "Usage limit reached · set to continue automatically at 5am";
+const AUTO_OFF = "Automatic continue was turned off · this task will not resume on its own";
+const tail = (...lines) => {
+  const { end, limitUntil, limitAuto } = C.scanTail(lines.join("\n") + "\n", { fromStart: true });
+  return { end, limitUntil, limitAuto };
+};
+
+test("claude-sessions: how the turn ended — an answer, an API error, Esc, a limit with and without automatic continue", () => {
+  const ok = { end: "ok", limitUntil: null, limitAuto: null };
+  assert.deepEqual(tail(user(T0, "do it"), asst(T0 + 1)), ok);
+  assert.deepEqual(tail(asst(T0), asst(T0 + 1, { isApiErrorMessage: true, error: "server_error", apiError: "connection_failed" })), { ...ok, end: "error" });
+  assert.deepEqual(tail(asst(T0), user(T0 + 1, [{ type: "text", text: "[Request interrupted by user]" }])), { ...ok, end: "interrupted" });
+  // text of a tool result that looks like one is not an interruption
+  assert.deepEqual(tail(asst(T0), user(T0 + 1, [{ type: "tool_result", content: "[Request interrupted by user]" }])), ok);
+  // a limit: Claude Code's own notice says whether it continues by itself; none — not known
+  assert.deepEqual(tail(asst(T0), limitRec(T0 + 1), notice(T0 + 2, AUTO_ON)), { end: "limit", limitUntil: RESET, limitAuto: true });
+  assert.deepEqual(tail(asst(T0), limitRec(T0 + 1), notice(T0 + 2, AUTO_ON), notice(T0 + 3, AUTO_OFF)), { end: "limit", limitUntil: RESET, limitAuto: false });
+  assert.deepEqual(tail(asst(T0), limitRec(T0 + 1)), { end: "limit", limitUntil: RESET, limitAuto: null });
+  // hit again right after another prompt: the second record has no notice of its own, the first one still holds
+  assert.deepEqual(tail(asst(T0), limitRec(T0 + 1), notice(T0 + 2, AUTO_ON), user(T0 + 3, "again"), limitRec(T0 + 4)), { end: "limit", limitUntil: RESET, limitAuto: true });
+  // …but not across an answer: that notice was about an earlier limit
+  assert.deepEqual(tail(limitRec(T0), notice(T0 + 1, AUTO_ON), asst(T0 + 2), limitRec(T0 + 3)), { end: "limit", limitUntil: RESET, limitAuto: null });
+  // a model's own limit has no reset time
+  assert.deepEqual(tail(asst(T0), limitRec(T0 + 1, { apiError: "model_requires_usage_credits", quotaLimits: undefined })), { end: "limit", limitUntil: null, limitAuto: null });
+  // over: it went on, the human wrote, another model was picked; /usage changes nothing; a subagent's limit is not the session's
+  assert.deepEqual(tail(limitRec(T0), notice(T0 + 1, AUTO_ON), notice(T0 + 2, "Usage limit reset · Continuing automatically")), ok);
+  assert.deepEqual(tail(limitRec(T0), user(T0 + 1, "go on")), ok);
+  assert.deepEqual(tail(limitRec(T0), user(T0 + 1, "<local-command-stdout>Set model to `Opus 5.5`</local-command-stdout>")), ok);
+  assert.equal(tail(limitRec(T0), user(T0 + 1, "<local-command-caveat>x"), user(T0 + 1, "<command-name>/usage</command-name>"), user(T0 + 1, "<bash-input>ls</bash-input>"), user(T0 + 1, "<bash-stdout>x</bash-stdout>"), user(T0 + 1, "<local-command-stdout>Limits</local-command-stdout>")).end, "limit");
+  assert.deepEqual(tail(asst(T0), limitRec(T0 + 1, { isSidechain: true })), ok);
+});
+
+test("claude-sessions: the turn's end survives appended pieces and a plugin restart; an older cache is re-read", () => {
+  const root = mkdtempSync(join(tmpdir(), "ah-cs-"));
+  try {
+    const dir = join(root, ".claude/projects", C.projectSlug("/x/p"));
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${SID.idle}.jsonl`);
+    const pad = JSON.stringify({ type: "progress", data: "x".repeat(80 * 1024) });
+    const read = (cache) => C.attachEffort([{ sessionId: SID.idle, cwd: "/x/p" }], { home: root, cache, nowMs: T0 })[0];
+    writeFileSync(file, [asst(T0), limitRec(T0 + 1), pad].join("\n") + "\n");
+    const cache = C.newEffortCache();
+    assert.deepEqual(read(cache).limit, { at: T0 + 1, until: RESET, auto: null });
+    // the notice came in a piece that no longer holds the record (64 KB overlap)
+    fsMod.appendFileSync(file, notice(T0 + 2, AUTO_ON) + "\n");
+    assert.deepEqual(read(cache).limit, { at: T0 + 1, until: RESET, auto: true });
+    fsMod.appendFileSync(file, pad + "\n" + limitRec(T0 + 3) + "\n");
+    assert.deepEqual(read(cache).limit, { at: T0 + 3, until: RESET, auto: true }, "hit again without a notice of its own");
+    C.saveEffortCache(join(root, "effort.json"), cache);
+    assert.ok(!readFileSync(join(root, "effort.json"), "utf8").includes("PRIVATE"));
+    const again = C.loadEffortCache(join(root, "effort.json"));
+    assert.deepEqual(read(again).limit, { at: T0 + 3, until: RESET, auto: true });
+    // version 2 had no turn end: sizes are reset, the tail is read once more
+    // (the version is still 2: the previous release reads this file after a rollback)
+    const j = JSON.parse(readFileSync(join(root, "effort.json"), "utf8"));
+    assert.equal(j.version, 2);
+    for (const [, v] of j.results) for (const k of ["cwd", "end", "limitAt", "limitUntil", "limitAuto"]) delete v.r[k];
+    writeFileSync(join(root, "effort.json"), JSON.stringify(j));
+    assert.equal(read(C.loadEffortCache(join(root, "effort.json"))).end, "limit");
+    fsMod.appendFileSync(file, user(T0 + 4, "go on") + "\n");
+    const s = read(again);
+    assert.equal(s.limit, undefined);
+    assert.equal(s.end, "ok");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// One session through a sequence of polls: [ms from T0, fields, subagents' last write]
+function follow(steps, mem = C.newMemory()) {
+  let s;
+  for (const [at, fields, sub = 0] of steps) {
+    s = { sessionId: SID.busy, pid: 1, name: "alpha", kind: "interactive", entrypoint: "cli", transcript: "/t.jsonl", ...fields };
+    C.trackTurns([s], mem, T0 + at, { subagents: () => sub });
+  }
+  return { s, mem };
+}
+// busy polls every 30 s (a longer gap means the Mac slept), writing to the transcript all along
+const work = (from, to, fields = {}) => Array.from({ length: (to - from) / 30_000 + 1 }, (_, i) => [from + i * 30_000, { status: "busy", writtenAt: T0 + from + i * 30_000, ...fields }]);
+
+test("claude-sessions: a long turn that ended is finished — once it settled, with the time it worked; short, interrupted and background ones are not", () => {
+  const idle = (at, extra = {}, sub) => [at, { status: "idle", ...extra }, sub];
+  const run = work(0, 12 * MIN);
+  const done = follow([...run, idle(12 * MIN + 5000)]);
+  assert.equal(done.s.finishedAt, undefined, "not at once: Claude Code may go on by itself");
+  C.trackTurns([(done.s = { ...done.s, status: "idle" })], done.mem, T0 + 12 * MIN + 30_000, { subagents: () => 0 });
+  assert.deepEqual([done.s.finishedAt, done.s.turnMs, done.s.outcome, done.s.justFinished], [T0 + 12 * MIN + 5000, 12 * MIN + 5000, null, true]);
+  // stays on the row, the event only for half an hour; a new turn clears it; 12 hours later it is gone
+  assert.equal(follow([[60 * MIN, { status: "idle" }]], done.mem).s.justFinished, false);
+  assert.equal(follow([[61 * MIN, { status: "busy" }], idle(61 * MIN + 5000), idle(62 * MIN)], done.mem).s.finishedAt, undefined);
+  // short
+  assert.equal(follow([...work(0, 9 * MIN), idle(9 * MIN + 5000), idle(10 * MIN)]).s.finishedAt, undefined);
+  // a pause shorter than the settling time is the same turn
+  assert.equal(follow([...work(0, 6 * MIN), idle(6 * MIN + 5000), ...work(6 * MIN + 10_000, 12 * MIN + 10_000), idle(12 * MIN + 20_000), idle(13 * MIN)]).s.turnMs, 12 * MIN + 20_000);
+  // Esc — the human is at the keyboard
+  assert.equal(follow([...run, idle(12 * MIN + 5000, { end: "interrupted" }), idle(13 * MIN, { end: "interrupted" })]).s.finishedAt, undefined);
+  // an API error counts after a minute and is told apart
+  const err = follow([...work(0, 2 * MIN), idle(2 * MIN + 5000, { end: "error" }), idle(3 * MIN, { end: "error" })]).s;
+  assert.deepEqual([err.finishedAt, err.outcome], [T0 + 2 * MIN + 5000, "error"]);
+  // subagents or a shell still work — not finished until they are done
+  const bg = follow([...run, idle(13 * MIN, {}, T0 + 13 * MIN - 5000)]);
+  assert.equal(bg.s.background, true);
+  assert.equal(bg.s.finishedAt, undefined);
+  assert.equal(follow([idle(14 * MIN, {}, T0 + 14 * MIN), idle(15 * MIN, {}, T0 + 13 * MIN)], bg.mem).s.turnMs, 15 * MIN);
+  // claude -p has its own runner
+  assert.equal(follow([...work(0, 12 * MIN, { entrypoint: "sdk-cli" }), idle(13 * MIN, { entrypoint: "sdk-cli" }), idle(14 * MIN, { entrypoint: "sdk-cli" })]).s.finishedAt, undefined);
+});
+
+test("claude-sessions: time spent waiting for the human is not work", () => {
+  const { s, mem } = follow([...work(0, 5 * MIN), [5 * MIN + 1000, { status: "waiting", waitingSince: T0 + 5 * MIN }], [6 * MIN, { status: "waiting", waitingSince: T0 + 5 * MIN }]]);
+  assert.equal(s.turnAt, T0);
+  const back = follow([...Array.from({ length: 100 }, (_, i) => [6 * MIN + i * 30_000, { status: "waiting", waitingSince: T0 + 5 * MIN }]), [55 * MIN + 30_000, { status: "busy" }]], mem).s;
+  assert.equal(back.turnAt, T0 + 50 * MIN + 30_000, "5 minutes of work so far");
+  assert.equal(follow([[57 * MIN, { status: "idle" }], [57 * MIN + 30_000, { status: "idle" }]], mem).s.finishedAt, undefined, "under 10 minutes of work");
+});
+
+test("claude-sessions: silent — working, but nothing written for 15 minutes; subagents, sleep and a limit are not silence", () => {
+  const quiet = (from, to, extra = {}, sub = 0) => Array.from({ length: (to - from) / 30_000 + 1 }, (_, i) => [from + i * 30_000, { status: "busy", writtenAt: T0 + MIN, ...extra }, sub]);
+  assert.equal(follow(quiet(0, 15 * MIN)).s.silentSince, undefined);
+  assert.equal(follow(quiet(0, 17 * MIN)).s.silentSince, T0 + MIN);
+  assert.equal(follow(quiet(0, 17 * MIN, {}, T0 + 10 * MIN)).s.silentSince, undefined, "a subagent wrote 7 minutes ago");
+  assert.equal(follow(quiet(0, 17 * MIN, { transcript: undefined })).s.silentSince, undefined, "no transcript found — not known");
+  assert.equal(follow(quiet(0, 17 * MIN, { limit: { at: T0 + MIN, until: RESET, auto: true } })).s.silentSince, undefined);
+  // the Mac slept for an hour: counted anew from waking up
+  const { mem } = follow(quiet(0, 5 * MIN));
+  assert.equal(follow([[65 * MIN, { status: "busy", writtenAt: T0 + MIN }]], mem).s.silentSince, undefined);
+  assert.equal(follow(quiet(65 * MIN + 30_000, 81 * MIN), mem).s.silentSince, T0 + 65 * MIN);
+});
+
+test("claude-sessions: on a limit — until the reset, then \"stands still\"; one set to continue gets ten more minutes; forgotten after 12 hours", () => {
+  const at = (ms, auto, until = RESET) => follow([[ms - T0, { status: "idle", limit: { at: T0, until, auto } }]]).s;
+  assert.equal(at(RESET - MIN, null).limitState, "on");
+  assert.equal(at(RESET + MIN, null).limitState, "over");
+  assert.equal(at(RESET + MIN, true).limitState, "on");
+  // …from the reset, or from the Mac waking up after it (the first look is a wake-up)
+  const polls = (from, to, step = 30_000) => Array.from({ length: (to - from) / step + 1 }, (_, i) => [from - T0 + i * step, { status: "idle", limit: { at: T0, until: RESET, auto: true } }]);
+  assert.equal(follow(polls(RESET - MIN, RESET + 9 * MIN)).s.limitState, "on");
+  assert.equal(follow(polls(RESET - MIN, RESET + 10 * MIN)).s.limitState, "over");
+  assert.equal(follow([...polls(RESET - 60 * MIN, RESET - 50 * MIN), ...polls(RESET + 120 * MIN, RESET + 129 * MIN)]).s.limitState, "on", "woke up two hours after the reset");
+  assert.equal(follow([...polls(RESET - 60 * MIN, RESET - 50 * MIN), ...polls(RESET + 120 * MIN, RESET + 130 * MIN)]).s.limitState, "over");
+  assert.equal(at(T0 + 60 * MIN, null, null).limitState, "on", "no reset time — never over");
+  assert.equal(at(RESET + 13 * 60 * MIN, null).limit, undefined);
+  assert.equal(at(T0 + 13 * 60 * MIN, null, null).limit, undefined);
+});
+
+test("claude-sessions: the frame — texts, events and registry parameters of the turn and the limit, in both languages", () => {
+  const hm = (ms) => `${String(new Date(ms).getHours()).padStart(2, "0")}:${String(new Date(ms).getMinutes()).padStart(2, "0")}`;
+  const now = T0 + 60 * MIN;
+  const S = (id, name, o) => ({ sessionId: id, pid: 1, name, kind: "interactive", entrypoint: "cli", ...o });
+  const list = [
+    S(SID.wait, "limited", { status: "idle", limit: { at: T0, until: RESET, auto: true }, limitState: "on" }),
+    S(SID.busy, "quiet", { status: "busy", turnAt: T0, silentSince: T0 + 40 * MIN }),
+    S(SID.idle, "done", { status: "idle", finishedAt: T0 + 50 * MIN, turnMs: 42 * MIN, outcome: null, justFinished: true }),
+    S(SID.shell, "failed", { status: "idle", finishedAt: T0 + 50 * MIN, turnMs: 3 * MIN, outcome: "error", justFinished: false }),
+    S(SID.reused, "bg", { status: "idle", background: true }),
+  ];
+  const frame = (lang, l = list) => parseOutput(C.render({ sessions: l, died: [], problems: [], agentsOk: true }, now, lang));
+  const ru = frame("ru");
+  const rows = ru.body.filter((i) => i.params.session);
+  assert.deepEqual(rows.map((i) => i.title), [
+    `limited — на лимите до ${hm(RESET)} · продолжит сама`,
+    "quiet — работает · 1 ч 00 мин, молчит 20 мин",
+    `done — закончила в ${hm(T0 + 50 * MIN)} · работала 42 мин`,
+    `failed — остановилась на ошибке API в ${hm(T0 + 50 * MIN)}`,
+    "bg — ход закончен, фоновая работа идёт",
+  ]);
+  assert.deepEqual(rows.map((i) => i.event ?? null), [null, `session-silent:${SID.busy}`, `session-finished:${SID.idle}`, null, null]);
+  assert.deepEqual([rows[0].params.sessionLimitUntil, rows[0].params.sessionLimitAuto], [ts(RESET), "true"]);
+  assert.deepEqual([rows[1].params.sessionTurnAt, rows[1].params.sessionSilentSince], [ts(T0), ts(T0 + 40 * MIN)]);
+  assert.deepEqual([rows[2].params.sessionFinishedAt, rows[2].params.sessionTurnMs, rows[2].params.sessionOutcome], [ts(T0 + 50 * MIN), String(42 * MIN), undefined]);
+  assert.equal(rows[3].params.sessionOutcome, "error");
+  assert.equal(rows[4].params.sessionBackground, "true");
+  assert.equal(ru.status, "ok", "none of these needs the human");
+  assert.deepEqual(frame("en").body.filter((i) => i.params.session).map((i) => i.title.split(" — ")[1]), [`on the limit until ${hm(RESET)} · continues by itself`, "working · 1 h 00 min, silent for 20 min", `finished at ${hm(T0 + 50 * MIN)} · worked 42 min`, `stopped on an API error at ${hm(T0 + 50 * MIN)}`, "turn over, background work is running"]);
+  // the limit has reset and the sessions still stand: they need the human, with one event for all
+  const over = [SID.wait, SID.idle].map((id, i) => S(id, `n${i}`, { status: "idle", limit: { at: T0, until: T0 + 30 * MIN, auto: i === 0 }, limitState: "over" }));
+  const o = frame("ru", [...over, S(SID.busy, "b", { status: "busy", turnAt: now - 1000 })]);
+  assert.equal(o.status, "wait");
+  assert.equal(o.header[0].title, "Лимит снят: 2 сессии стоят · 1 в работе");
+  assert.deepEqual(o.body.filter((i) => i.params.session).map((i) => i.title), ["n0 — лимит снят, но сама не продолжила", "n1 — лимит снят, можно продолжать", "b — работает"]);
+  assert.deepEqual(o.events, [`session-limit-over:${(T0 + 30 * MIN) / MIN}`]);
+});
+
+test("claude-sessions: turns and finished ones survive a plugin restart", () => {
+  const root = mkdtempSync(join(tmpdir(), "ah-cs-"));
+  try {
+    const { mem } = follow(work(0, 12 * MIN));
+    mem.finished.set(SID.idle, { at: T0, ms: 11 * MIN, outcome: "error" });
+    C.saveMemory(join(root, "memory.json"), mem);
+    const back = C.loadMemory(join(root, "memory.json"));
+    assert.deepEqual([...back.turns], [...mem.turns].map(([k, v]) => [k, { ...v, seenAt: Math.floor(v.seenAt / MIN) * MIN }]));
+    assert.deepEqual([...back.finished], [...mem.finished]);
+    assert.equal(follow([[12 * MIN + 5000, { status: "idle" }], [13 * MIN, { status: "idle" }]], back).s.finishedAt, T0 + 12 * MIN + 5000);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("claude-sessions: subagents' files — only modification times, runs of a Workflow included", () => {
+  const root = mkdtempSync(join(tmpdir(), "ah-cs-"));
+  try {
+    const t = join(root, "s.jsonl");
+    assert.equal(C.subagentsAt(t), 0);
+    assert.equal(C.subagentsAt(undefined), 0);
+    mkdirSync(join(root, "s/subagents/workflows/wf_1"), { recursive: true });
+    for (const [f, at] of [["agent-a.jsonl", 1000], ["workflows/wf_1/agent-b.jsonl", 3000], ["agent-c.meta.json", 9000]]) {
+      const p = join(root, "s/subagents", f);
+      writeFileSync(p, "PRIVATE");
+      chmodSync(p, 0o000); // opening it would fail
+      fsMod.utimesSync(p, at, at);
+    }
+    assert.equal(C.subagentsAt(t), 3_000_000);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("claude-sessions: the folder a session works in now — from its own records, not from tool text or subagents", () => {
+  const at = (...l) => C.scanTail(l.join("\n") + "\n", { fromStart: true }).cwd;
+  assert.equal(at(asst(T0, { cwd: "/u/a" }), asst(T0 + 1, { cwd: "/u/b" })), "/u/b");
+  assert.equal(at(asst(T0, { cwd: "/u/a" }), asst(T0 + 1, { cwd: "/u/b", isSidechain: true })), "/u/a");
+  assert.equal(at(asst(T0, { message: { model: "claude-opus-5-5", content: [{ type: "tool_use", input: { cwd: "/evil" } }] } })), null);
+  const line = (o) => C.render({ sessions: [{ sessionId: SID.idle, pid: 1, name: "n", status: "idle", kind: "interactive", ...o }], died: [], problems: [], agentsOk: true }, T0, "en");
+  assert.match(line({ cwd: "/u/a", workCwd: "/u/b" }), /sessionCwd="\/u\/a" sessionWorkCwd="\/u\/b"[\s\S]*--Folder: b\n/);
+  assert.doesNotMatch(line({ cwd: "/u/a", workCwd: "/u/a" }), /sessionWorkCwd/);
+});
+
+// Claude Code 2.1.358: with a background shell `claude agents` says "busy" while the session file says "shell"
+test("claude-sessions: a background shell is not a running turn — no silence, the turn is finished at once, the next one starts anew", () => {
+  const shell = (from, to) => Array.from({ length: (to - from) / 30_000 + 1 }, (_, i) => [from + i * 30_000, { status: "busy", hintStatus: "shell", statusUpdatedAt: T0 + from, writtenAt: T0 + from }]);
+  // a short turn starts a dev server: hours later nothing is silent, nothing is announced
+  const dev = follow([...work(0, 2 * MIN), ...shell(2 * MIN, 60 * MIN)]);
+  assert.deepEqual([dev.s.background, dev.s.silentSince, dev.s.finishedAt, dev.s.turnAt], [true, undefined, undefined, undefined]);
+  assert.equal(follow([[61 * MIN, { status: "busy", hintStatus: "busy", statusUpdatedAt: T0 + 61 * MIN }]], dev.mem).s.turnAt, T0 + 61 * MIN, "a new prompt is a new turn");
+  // a long one is announced although the shell goes on
+  const long = follow([...work(0, 12 * MIN), ...shell(12 * MIN + 1000, 13 * MIN + 1000)]).s;
+  assert.deepEqual([long.background, long.finishedAt, long.turnMs, long.justFinished], [true, T0 + 12 * MIN + 1000, 12 * MIN + 1000, true]);
+  // the frame: the header doesn't count it as working, there is nothing to interrupt; the status goes to the hub as it is
+  const f = parseOutput(C.render({ sessions: [{ sessionId: SID.busy, pid: 1, name: "dev", status: "busy", kind: "interactive", entrypoint: "cli", background: true }], died: [], problems: [], agentsOk: true }, T0, "en"));
+  assert.equal(f.header[0].title, "All idle");
+  const row = f.body.find((i) => i.params.session);
+  assert.deepEqual([row.title, row.params.sessionStatus, row.params.sessionBackground], ["dev — turn over, background work is running", "busy", "true"]);
+  assert.ok(!f.body.some((i) => /session\.interrupt/.test(i.effect || "")));
+});
+
+test("claude-sessions: the time the Mac slept is not work; a turn saved before the plugin was down for long is not continued", () => {
+  // 5 minutes of work with 9 hours of sleep inside
+  const { s, mem } = follow([...work(0, 3 * MIN), ...work(543 * MIN, 545 * MIN)]);
+  assert.equal(s.turnAt, T0 + 540 * MIN);
+  assert.equal(follow([[545 * MIN + 5000, { status: "idle" }], [546 * MIN, { status: "idle" }]], mem).s.finishedAt, undefined);
+  // the plugin was off for 7 hours
+  const root = mkdtempSync(join(tmpdir(), "ah-cs-"));
+  try {
+    C.saveMemory(join(root, "memory.json"), follow(work(0, 5 * MIN)).mem);
+    const load = () => C.loadMemory(join(root, "memory.json"));
+    assert.equal(follow([[425 * MIN, { status: "idle", statusUpdatedAt: T0 + 400 * MIN }], [426 * MIN, { status: "idle", statusUpdatedAt: T0 + 400 * MIN }]], load()).s.finishedAt, undefined);
+    assert.equal(follow([[425 * MIN, { status: "busy", statusUpdatedAt: T0 + 424 * MIN }]], load()).s.turnAt, T0 + 424 * MIN);
+    // a quick restart (an update of the hub) goes on with it
+    assert.equal(follow([[6 * MIN, { status: "busy", statusUpdatedAt: T0 }]], load()).s.turnAt, T0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("claude-sessions: right after the turn the row is settling — neither working nor idle for good", () => {
+  const { s, mem } = follow([...work(0, 2 * MIN), [2 * MIN + 5000, { status: "idle" }]]);
+  assert.equal(s.settling, true);
+  assert.equal(follow([[2 * MIN + 40_000, { status: "idle" }]], mem).s.settling, undefined);
+});

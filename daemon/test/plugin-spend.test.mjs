@@ -17,7 +17,7 @@ import { tempHome } from "./helpers.mjs";
 
 const PLUGIN = join(REPO_DIR, "plugins", "spend", "spend.mjs");
 const FIX = join(REPO_DIR, "plugins", "spend", "fixtures");
-const { SpendIndex, render, costOf, costParts, priceOf, modelKey, normalizeModel, dayKey, fmtUsd, fmtUsdShort, fmtTokens, fmtTokensShort, parseUsageLine, readSettings } = await import(PLUGIN);
+const { SpendIndex, render, costOf, costParts, priceOf, modelKey, normalizeModel, dayKey, fmtUsd, fmtUsdShort, fmtTokens, fmtTokensShort, parseUsageLine, readSettings, readResets, readLive, windowOf, sessionsSince, tokensOf, BUCKET_MS } = await import(PLUGIN);
 const SID = "00000000-0000-4000-8000-0000000000a1";
 const PROJ = "-synthetic-demo-project";
 const NOW = Date.parse("2026-11-11T03:00:00Z"); // 12:00 in Tokyo, Wed Nov 11
@@ -52,16 +52,18 @@ function indexAll(idx) {
 const dayCost = (idx, day) => Object.entries(idx.days[day]?.m || {}).reduce((a, [mk, v]) => a + (costOf(mk, v) ?? 0), 0);
 const dayVals = (idx, day) => Object.values(idx.days[day]?.m || {}).reduce((a, v) => a.map((x, i) => x + v[i]), [0, 0, 0, 0, 0, 0]);
 
-test("metadata: streamable, no effects, the set-alert and set-range actions and the daily-over rule, bilingual", () => {
+test("metadata: streamable, session.focus only, the set-alert, set-range and set-window actions and the daily-over rule, bilingual", () => {
   const pm = readPluginMeta(PLUGIN);
   assert.equal(pm.id, "spend");
   assert.equal(pm.meta.type, "streamable");
-  assert.deepEqual(pm.meta.effects, []);
+  assert.deepEqual(pm.meta.effects, ["session.focus"], "only the \"Switch to tab\" button");
+  assert.equal(pm.meta.version, "0.3.0");
   assert.deepEqual(pm.meta.secrets, []);
   assert.equal(pm.meta.contract, 3);
-  for (const id of ["set-alert", "set-range"]) assert.equal(pm.meta.actions.find((x) => x.id === id)?.level, "immediate", id);
-  assert.ok(!pm.meta.fsRead.some((e) => e.includes("AGENTHUB_CLAUDE_SESSIONS_FILE")), "no session names are read any more");
-  assert.ok(pm.meta.push.some((r) => r.key === "daily-over" && r.kind === "plugin"));
+  for (const id of ["set-alert", "set-range", "set-window"]) assert.equal(pm.meta.actions.find((x) => x.id === id)?.level, "immediate", id);
+  // since 0.3.0 the page names sessions: both hub files are declared
+  for (const v of ["$AGENTHUB_USAGE_FILE", "$AGENTHUB_CLAUDE_SESSIONS_FILE"]) assert.ok(pm.meta.fsRead.some((e) => e.startsWith(`${v} — `)), v);
+  assert.deepEqual(pm.meta.push.map((r) => [r.key, r.kind]), [["daily-over", "plugin"]], "no notification about a session");
   assert.ok(pm.meta.fsRead.every((e) => / — \S/.test(e)), "every read has a why");
   assert.deepEqual(pm.warnings || [], []);
   const src = readFileSync(PLUGIN, "utf8");
@@ -151,7 +153,7 @@ test("indexing: dedupe (max per field, a copy in another file), cache tokens, da
     assert.equal(Object.keys(today.m).length, 5, "the <synthetic> notice is not a request");
     const expected = (200 * 4 + 1000 * 5 + 2000 * 8 + 80000 * 0.2 + 500 * 20 + 50 * 8 + 50 * 40 + 150000 * 0.5 + 1000 * 2.5 + 1000 * 10 + 1000 * 50) / 1e6;
     near(dayCost(idx, "2026-11-11"), expected);
-    // kinds: the Workflow agent and the subagent; no per-session or per-hour buckets
+    // kinds: the Workflow agent and the subagent; the days hold no per-session buckets (they are apart, for 8 days only)
     assert.deepEqual(Object.keys(today.k.wf).sort(), ["claude-fable-5-2", "claude-zeta-1"]);
     assert.deepEqual(Object.keys(today.k.sub), ["claude-haiku-5-5+long"]);
     assert.deepEqual(Object.keys(today).sort(), ["k", "m"]);
@@ -288,7 +290,7 @@ test("page: hero with spark, three cards, by-day and token charts, token types, 
       assert.match(text, en ? /^--claude-zeta-1 \| bar=0 note="no price"/m : /^--claude-zeta-1 \| bar=0 note="без цены"/m);
       assert.match(text, /claude-fable-5-2 → claude-fable-5-1/);
       assert.match(text, en ? /claude-zeta-1 \(1\.0K\)/ : /claude-zeta-1 \(1,0 тыс\.\)/);
-      // what the user removed: today by hour, top sessions; no switch buttons
+      // what the user removed in 0.2.0: today by hour, top sessions of today; no switch button without a live session
       assert.ok(!/Today by hour|Сегодня по часам|Top sessions|самые дорогие|session\.focus|strip=/.test(text));
       assert.ok(!/event=/.test(text), "no alert without a threshold");
       // numbers are readable: no raw long integer in any visible text
@@ -306,8 +308,11 @@ test("page: hero with spark, three cards, by-day and token charts, token types, 
     assert.ok(!cache.includes(PRIVATE));
     assert.ok(!cache.includes("req_synthetic"), "request ids are stored hashed");
     const c = JSON.parse(cache);
-    assert.equal(c.v, 2);
-    assert.ok(Object.values(c.days).every((x) => Object.keys(x).every((k) => k === "m" || k === "k")), "no per-session or per-hour buckets");
+    assert.equal(c.v, 3);
+    assert.ok(Object.values(c.days).every((x) => Object.keys(x).every((k) => k === "m" || k === "k")), "days hold no session buckets");
+    // since 0.3.0 the session id is there, but no folder, project or path
+    assert.deepEqual(Object.keys(c.sessions), [SID]);
+    assert.ok(!cache.includes("demo-project") && !cache.includes(".jsonl"), "no folders and no paths");
     assert.equal((statSync(cachePath).mode & 0o777).toString(8), "600");
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -368,16 +373,18 @@ test("alert: the daily-over event once today's cost reaches the chosen threshold
   assert.deepEqual(parseOutput(text).warnings, []);
 });
 
-test("set-alert and set-range actions: write settings.json keeping the other value; a value outside the list is refused with message= and reason=", () => {
+test("set-alert, set-range and set-window actions: write settings.json keeping the other values; a value outside the list is refused with message= and reason=", () => {
   const dir = tempHome("ah-spa-");
   try {
     const env = { HOME: dir, PATH: "/usr/bin:/bin", AGENTHUB_PLUGIN_DATA_PATH: join(dir, "data"), AGENTHUB_LANG: "en" };
     execFileSync(process.execPath, [PLUGIN, "--action", "set-alert", "50"], { env, cwd: join(REPO_DIR, "plugins", "spend") });
-    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 50, rangeDays: 14 });
+    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 50, rangeDays: 14, window: "5h" });
     execFileSync(process.execPath, [PLUGIN, "--action", "set-range", "30"], { env });
-    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 50, rangeDays: 30 });
+    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 50, rangeDays: 30, window: "5h" });
     execFileSync(process.execPath, [PLUGIN, "--action", "set-alert", "100"], { env });
-    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 100, rangeDays: 30 });
+    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 100, rangeDays: 30, window: "5h" });
+    execFileSync(process.execPath, [PLUGIN, "--action", "set-window", "week"], { env });
+    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 100, rangeDays: 30, window: "week" });
     let err;
     try {
       execFileSync(process.execPath, [PLUGIN, "--action", "set-alert", "7"], { env, encoding: "utf8" });
@@ -393,11 +400,313 @@ test("set-alert and set-range actions: write settings.json keeping the other val
       err = e;
     }
     assert.equal(err?.status, 3);
-    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 100, rangeDays: 30 });
+    assert.throws(() => execFileSync(process.execPath, [PLUGIN, "--action", "set-window", "month"], { env, stdio: "pipe" }), (e) => e.status === 3);
+    assert.deepEqual(readSettings(join(dir, "data", "settings.json")), { alertUsd: 100, rangeDays: 30, window: "week" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- who spends (0.3.0) ----------
+const sidOf = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const DAY = 86_400_000;
+const HOUR = 3_600_000;
+// A request costing `usd` on Opus 5.5 ($20 per 1M output tokens).
+const reqLine = (id, ms, usd, extra = {}) =>
+  JSON.stringify({ type: "assistant", requestId: id, cwd: "/synthetic/demo-project", timestamp: new Date(ms).toISOString(), ...extra, message: { model: "claude-opus-5-5", id: `msg_${id}`, content: [{ type: "text", text: PRIVATE }], usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: Math.round(usd * 50_000) } } }) + "\n";
+// One session: { n, cwd, main: [[id, ms, usd]…], sub: […], wf: […] }; the project folder is named like Claude Code does.
+function writeSession(home, { n, cwd = "/synthetic/demo-project", main = [], sub, wf }) {
+  const dir = join(home, ".claude", "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+  const put = (path, list) => {
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, list.map(([id, ms, usd]) => reqLine(id, ms, usd, { cwd })).join(""));
+  };
+  const id = sidOf(n);
+  put(join(dir, `${id}.jsonl`), main);
+  if (sub) put(join(dir, id, "subagents", "agent-s.jsonl"), sub);
+  if (wf) put(join(dir, id, "subagents", "workflows", "wf_demo-0002", "agent-w.jsonl"), wf);
+  return join(dir, `${id}.jsonl`);
+}
+const usageFile = (home, rows) => {
+  const p = join(home, "usage.json");
+  writeFileSync(p, JSON.stringify({ version: 1, fetched_at: NOW / 1000, checked_at: NOW / 1000, error: null, rows }));
+  return p;
+};
+const liveFile = (home, sessions) => {
+  const p = join(home, "claude-sessions.json");
+  writeFileSync(p, JSON.stringify({ version: 1, sessions }));
+  return p;
+};
+const iso = (ms) => new Date(ms).toISOString();
+// The "who spends" block of a frame: { segment, table, rows, notes, text }.
+function whoOf(text) {
+  const p = parseOutput(text);
+  assert.deepEqual(p.warnings, []);
+  const i = p.body.findIndex((it) => it.title === "Who spends" || it.title === "Кто тратит");
+  const rest = p.body.slice(i + 1);
+  const items = rest.slice(0, rest.findIndex((it) => it.separator));
+  const table = items.find((it) => it.params.table === "true");
+  const t = items.indexOf(table);
+  const rows = [];
+  for (const it of table ? items.slice(t + 1) : []) {
+    if (it.level === 2) rows.push({ title: it.title, cells: it.params.cells.split("¦"), params: it.params, kids: [] });
+    else if (it.level === 3) rows.at(-1).kids.push(it);
+  }
+  return { segment: items.find((it) => it.params.segment === "true"), table, rows, items, notes: items.filter((it) => it.level === 1 && !it.params.table && !it.params.segment) };
+}
+const withHome = (fn) => () => {
+  const home = tempHome("ah-spw-");
+  try {
+    return fn(home);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+};
+
+test("windows: a known reset gives reset − 5 h / − 7 d on the bucket grid; none, passed, too far or a broken file — unknown", withHome((home) => {
+  const five = Date.parse("2026-11-11T05:00:00.018Z");
+  const week = Date.parse("2026-11-13T23:59:59.980Z");
+  const file = usageFile(home, [
+    { kind: "weekly_scoped", group: "weekly", percent: 3, resets_at: iso(week - DAY) },
+    { kind: "session", group: "session", percent: 31, resets_at: iso(five) },
+    { kind: "weekly_all", group: "weekly", percent: 20, resets_at: iso(week) },
+  ]);
+  const r = readResets(file, NOW);
+  assert.deepEqual(r, { "5h": five, week }, "the weekly row for all models, not a model's own");
+  assert.deepEqual(windowOf("5h", r, NOW), { from: Date.parse("2026-11-11T00:00:00Z"), reset: five });
+  assert.deepEqual(windowOf("week", r, NOW), { from: Date.parse("2026-11-07T00:00:00Z"), reset: week });
+  const none = { "5h": null, week: null };
+  assert.deepEqual(readResets(null, NOW), none);
+  assert.deepEqual(readResets(join(home, "missing.json"), NOW), none);
+  assert.deepEqual(readResets(usageFile(home, [{ kind: "session", resets_at: iso(NOW - 1000) }, { kind: "weekly_all", resets_at: iso(NOW + 9 * DAY) }]), NOW), none);
+  assert.deepEqual(readResets(usageFile(home, [null, { kind: "session", resets_at: null }, { kind: "weekly_all", resets_at: "soon" }]), NOW), none);
+  writeFileSync(join(home, "broken.json"), "{");
+  assert.deepEqual(readResets(join(home, "broken.json"), NOW), none);
+  // unknown: now minus the length, rounded down to the grid
+  assert.deepEqual(windowOf("5h", none, NOW + 61_000), { from: NOW - 5 * HOUR, reset: null });
+  assert.equal(NOW % BUCKET_MS, 0);
+}));
+
+test("who spends: the window start cuts by the reset; the switch, its note and the fallback label", withHome((home) => {
+  // the 5-hour window started at 09:00 Tokyo (00:00Z); one request before it, one after
+  writeSession(home, { n: 1, main: [["r1", Date.parse("2026-11-10T23:50:00Z"), 5], ["r2", Date.parse("2026-11-11T00:00:00Z"), 2]] });
+  writeSession(home, { n: 2, main: [["r3", NOW - 5.5 * DAY, 40], ["r4", NOW - 6.5 * DAY, 90]] });
+  const idx = indexAll(new SpendIndex({ home, now: () => NOW }));
+  const usage = usageFile(home, [{ kind: "session", percent: 1, resets_at: "2026-11-11T05:00:00Z" }, { kind: "weekly_all", percent: 1, resets_at: "2026-11-12T00:00:00Z" }]);
+  const w5 = whoOf(render(idx, { lang: "en", usageFile: usage }));
+  assert.equal(w5.segment.params.note, "since 09:00, resets 14:00");
+  assert.equal(w5.table.title, "Total $2.00 · 1 session");
+  assert.deepEqual(w5.rows.map((r) => r.cells), [["100%", "$2.00", "—"]]);
+  // without a reset: the last 5 hours take the earlier request too, and the label says it is a fallback
+  const f5 = whoOf(render(idx, { lang: "en" }));
+  assert.equal(f5.segment.params.note, "last 5 hours: the reset time is unknown");
+  assert.equal(f5.table.title, "Total $7.00 · 1 session");
+  // the week: since Nov 5 09:00 Tokyo — the 5.5 days old request is in, the 6.5 days old one only without a reset
+  const wk = whoOf(render(idx, { lang: "ru", settings: { alertUsd: 0, rangeDays: 14, window: "week" }, usageFile: usage }));
+  assert.equal(wk.segment.params.note, "с чт 5 ноя, 09:00, сброс чт 12 ноя, 09:00");
+  assert.equal(wk.table.title, "Всего $47,00 · 2 сессии");
+  const fw = whoOf(render(idx, { lang: "ru", settings: { window: "week" } }));
+  assert.equal(fw.segment.params.note, "последние 7 дней: время сброса неизвестно");
+  assert.equal(fw.table.title, "Всего $137 · 2 сессии");
+  // the switch: the current option selected, the other one runs set-window
+  const opts = (w) => w.items.filter((it) => it.level === 2 && !it.params.cells).map((it) => [it.title, it.params.selected ?? null, it.action ?? null]);
+  assert.deepEqual(opts(w5), [["5 hours", "true", null], ["Week", null, "set-window"]]);
+  assert.deepEqual(opts(wk), [["5 часов", null, "set-window"], ["Неделя", "true", null]]);
+  // one honest line, no "% of the limit"
+  for (const w of [w5, wk]) assert.equal(w.notes.length, 1);
+  assert.match(w5.notes[0].title, /^Shares of this computer's spend at API prices, not percents of the limit/);
+  // an empty window
+  const quiet = whoOf(render(indexAll(new SpendIndex({ home, now: () => NOW + 6 * HOUR })), { lang: "en" }));
+  assert.equal(quiet.table, undefined);
+  assert.equal(quiet.notes[0].title, "No requests in this window");
+}));
+
+test("who spends: subagents and Workflow agents count toward their session, with their share", withHome((home) => {
+  const t = NOW - HOUR;
+  writeSession(home, { n: 1, main: [["m1", t, 1]], sub: [["s1", t, 2]], wf: [["w1", t, 7]] });
+  writeSession(home, { n: 2, main: [["m2", t, 10]] });
+  writeSession(home, { n: 3, main: [["m3", t, 6]], sub: [["s3", t, 2]] });
+  const idx = indexAll(new SpendIndex({ home, now: () => NOW }));
+  const list = sessionsSince(idx, NOW - 5 * HOUR);
+  assert.deepEqual(new Set(list.map((s) => s.sid)), new Set([1, 2, 3].map(sidOf)));
+  const s1 = list.find((s) => s.sid === sidOf(1));
+  near(s1.all.cost, 10);
+  near(s1.agents.cost, 9);
+  const w = whoOf(render(idx, { lang: "en" }));
+  assert.equal(w.table.title, "Total $28.00 · 3 sessions");
+  assert.deepEqual(w.rows.map((r) => r.cells.at(-1)).sort(), ["25%", "90%", "—"]);
+  // mostly agents — the cell is colored; a quarter is not
+  assert.equal(w.rows.find((r) => r.cells[2] === "90%").params.cellColors, "¦¦#BF5AF2");
+  assert.equal(w.rows.find((r) => r.cells[2] === "25%").params.cellColors, undefined);
+  assert.match(w.rows.find((r) => r.cells[2] === "90%").params.tooltip, /The session itself \$1\.00 · subagents and Workflow \$9\.00/);
+}));
+
+test("dedupe across sessions: a request copied into another session counts once, for the older session, in any read order", async () => {
+  for (const newest of ["fork", "original"]) {
+    const home = tempHome("ah-spd-");
+    try {
+      const t = NOW - HOUR;
+      const original = writeSession(home, { n: 9, main: [["c1", t, 3], ["c2", t + 1000, 4]] });
+      await new Promise((r) => setTimeout(r, 20)); // the creation times differ
+      const fork = writeSession(home, { n: 1, main: [["c1", t, 3], ["c2", t + 1000, 4], ["own", t + 2000, 5]] });
+      // transcripts are read newest first
+      const later = Date.now() / 1000 + 10;
+      utimesSync(newest === "fork" ? fork : original, later, later);
+      const idx = indexAll(new SpendIndex({ home, now: () => NOW }));
+      const by = Object.fromEntries(sessionsSince(idx, NOW - 5 * HOUR).map((s) => [s.sid, [s.all.cost, s.all.v[0]]]));
+      assert.deepEqual(by, { [sidOf(9)]: [7, 2], [sidOf(1)]: [5, 1] }, `${newest} read first`);
+      assert.equal(dayVals(idx, "2026-11-11")[0], 3);
+      near(dayCost(idx, "2026-11-11"), 12);
+      // a session that is nothing but a copy leaves no trace
+      const copy = writeSession(home, { n: 2, main: [["c1", t, 3]] });
+      utimesSync(copy, later + 5, later + 5);
+      indexAll(idx);
+      assert.equal(sessionsSince(idx, 0).length, 2);
+      const again = indexAll(new SpendIndex({ home, now: () => NOW }));
+      assert.equal(sessionsSince(again, 0).length, 2);
+      assert.equal(again.sessions[sidOf(2)], undefined);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test("index migration: a version 2 index is rebuilt once with session buckets; the next start reuses the new one", withHome((home) => {
+  const t = NOW - HOUR;
+  const main = writeSession(home, { n: 1, main: [["m1", t, 3]], sub: [["s1", t, 1]] });
+  const cachePath = join(home, "data", "index.json");
+  const st = statSync(main);
+  mkdirSync(join(home, "data"));
+  // as 0.2.4 wrote it: the file fully read, its path in the clear, no sessions
+  writeFileSync(cachePath, JSON.stringify({ v: 2, indexedOnce: true, indexedAt: 1, days: { "2026-11-11": { m: { "claude-opus-5-5": [9, 9, 0, 0, 0, 9] }, k: {} } }, keys: {}, files: { [`-synthetic-demo-project/${sidOf(1)}.jsonl`]: [st.size, st.mtimeMs, st.ino, st.size] } }));
+  const idx = new SpendIndex({ home, cachePath, now: () => NOW });
+  idx.load();
+  assert.equal(idx.indexedOnce, false, "a rebuild shows the first-index progress");
+  assert.equal(idx.scan(), 2, "every file again");
+  indexAll(idx);
+  near(dayCost(idx, "2026-11-11"), 4);
+  near(sessionsSince(idx, 0)[0].all.cost, 4);
+  idx.save();
+  const raw = readFileSync(cachePath, "utf8");
+  assert.equal(JSON.parse(raw).v, 3);
+  assert.ok(!raw.includes("demo-project"), "the old paths are gone");
+  const next = new SpendIndex({ home, cachePath, now: () => NOW });
+  next.load();
+  assert.equal(next.scan(), 0, "once");
+  assert.deepEqual(next.sessions, idx.sessions);
+}));
+
+test("session buckets are kept for 8 days only; the days stay", withHome((home) => {
+  writeSession(home, { n: 1, main: [["old", NOW - 9 * DAY, 1], ["edge", NOW - 7.9 * DAY, 1], ["new", NOW - HOUR, 1]] });
+  let now = NOW;
+  const idx = indexAll(new SpendIndex({ home, now: () => now }));
+  assert.equal(Object.keys(idx.sessions[sidOf(1)]).length, 2);
+  now = NOW + DAY;
+  idx.scan();
+  assert.equal(Object.keys(idx.sessions[sidOf(1)]).length, 1);
+  now = NOW + 9 * DAY;
+  idx.scan();
+  assert.deepEqual(idx.sessions, {});
+  near(dayCost(idx, dayKey(NOW - 9 * DAY)), 1);
+}));
+
+test("labels and the focus button: an open session's name, a hidden auto title, ended sessions by folder and start", withHome((home) => {
+  const t = NOW - HOUR; // 11:00 in Tokyo
+  writeSession(home, { n: 1, cwd: "/synthetic/api-server", main: [["a", t, 9]] });
+  writeSession(home, { n: 2, cwd: "/synthetic/web.client", main: [["b0", NOW - 30 * HOUR, 1], ["b", t, 7]] });
+  writeSession(home, { n: 3, cwd: "/synthetic/demo-project", main: [["c", t + 60_000, 5]] });
+  writeSession(home, { n: 4, cwd: home, main: [["d", t + 120_000, 3]] });
+  const sessionsFile = liveFile(home, [
+    { sessionId: sidOf(1).toUpperCase(), pid: 1, verified: true, name: 'Refactor | "auth" event=x' },
+    { sessionId: sidOf(2), pid: 2, verified: true, name: null }, // an auto title: the hub hides it
+    { sessionId: sidOf(3), pid: 3, verified: false, name: null }, // can't be confirmed now
+    { sessionId: "not-a-uuid", pid: 5, verified: true, name: "Injected" },
+    null,
+  ]);
+  const idx = indexAll(new SpendIndex({ home, now: () => NOW }));
+  const w = whoOf(render(idx, { lang: "en", sessionsFile }));
+  assert.deepEqual(w.rows.map((r) => r.title), ['Refactor ¦ "auth" event=x', "web.client · Tue 06:00", "demo-project · 11:01", "home folder · 11:02"]);
+  assert.ok(w.rows.every((r) => !r.params.event));
+  assert.deepEqual(w.rows.map((r) => r.kids.map((k) => k.effect ?? k.params.effect)).map((k) => k.length), [1, 1, 0, 0], "only verified open sessions");
+  const text = render(idx, { lang: "ru", sessionsFile });
+  assert.match(text, new RegExp(`^------Перейти во вкладку \\| effect="session\\.focus ${sidOf(1)}" sfimage=arrow\\.up\\.forward\\.app icon=true$`, "m"));
+  assert.ok(!text.includes("Injected"));
+  // no sessions file (an older hub, the service off): folders, no buttons
+  const bare = render(idx, { lang: "en" });
+  assert.equal(whoOf(bare).rows[0].title, "api-server · 11:00");
+  assert.ok(!bare.includes("session.focus"));
+  assert.equal(readLive(join(home, "missing.json")).size, 0);
+  // a long folder name is cut so that the start stays visible; the tooltip has the whole name
+  writeSession(home, { n: 5, cwd: "/synthetic/a-very-long-folder-name", main: [["e", t + 180_000, 90]] });
+  const long = whoOf(render(indexAll(idx), { lang: "en" })).rows[0];
+  assert.equal(long.title, "a-very-long-fol… · 11:03");
+  assert.match(long.params.tooltip, /^a-very-long-folder-name\\n/);
+  // a deleted transcript: the id's head instead of a name
+  const lost = new SpendIndex({ home: join(home, "nowhere"), now: () => NOW });
+  lost.addSession(sidOf(7), Math.floor(t / BUCKET_MS), "claude-opus-5-5", "m", [1, 0, 0, 0, 0, 50_000]);
+  assert.equal(whoOf(render(lost, { lang: "en" })).rows[0].title, "session 00000000");
+  // two sessions of one name are told apart
+  const twins = liveFile(home, [1, 2].map((n) => ({ sessionId: sidOf(n), pid: n, verified: true, name: "Same" })));
+  assert.deepEqual(whoOf(render(idx, { lang: "en", sessionsFile: twins })).rows.slice(1, 3).map((r) => r.title), ["Same · 11:00", "Same · Tue 06:00"]);
+  // names and folders never reach the index
+  idx.cachePath = join(home, "data", "index.json");
+  idx.dirty = true;
+  idx.save();
+  const raw = readFileSync(idx.cachePath, "utf8");
+  for (const s of ["Refactor", "Same", "api-server", "web", "demo", home]) assert.ok(!raw.includes(s), s);
+}));
+
+test("who spends: five rows, the rest summed; the shares and the total match the plugin's own total", withHome((home) => {
+  // 9 sessions today (since local midnight, 15:00Z) with $1…$9, two with agents, plus the fixture-like unknown model
+  const midnight = Date.parse("2026-11-10T15:00:00Z");
+  for (let n = 1; n <= 9; n++) writeSession(home, { n, cwd: `/synthetic/p${n}`, main: [[`m${n}`, midnight + n * 60_000, n / 2]], sub: [[`s${n}`, NOW - n * 60_000, n / 2]] });
+  // a transcript that isn't named by a session id: counted, never a row of its own
+  writeFileSync(join(home, ".claude", "projects", "-synthetic-p1", "agent-old.jsonl"), reqLine("stray", NOW - HOUR, 5));
+  appendFileSync(join(home, ".claude", "projects", "-synthetic-p1", "agent-old.jsonl"), reqLine("free", NOW - HOUR, 1).replace("claude-opus-5-5", "claude-zeta-1"));
+  const idx = indexAll(new SpendIndex({ home, now: () => NOW }));
+  const list = sessionsSince(idx, midnight);
+  const sum = (f) => list.reduce((a, s) => a + f(s), 0);
+  near(sum((s) => s.all.cost), dayCost(idx, "2026-11-11"));
+  near(sum((s) => s.all.cost), 50);
+  assert.deepEqual(list.reduce((a, s) => a.map((x, i) => x + s.all.v[i]), [0, 0, 0, 0, 0, 0]), dayVals(idx, "2026-11-11"), "requests and every token type");
+  assert.equal(sum((s) => tokensOf(s.all.v)), tokensOf(dayVals(idx, "2026-11-11")));
+  // the same window on the page: a week without older data equals "7 days"
+  const text = render(idx, { lang: "en", settings: { window: "week" } });
+  const w = whoOf(text);
+  assert.equal(w.table.title, "Total $50.00 · 10 sessions");
+  assert.equal(w.rows.length, 6);
+  assert.deepEqual(w.rows.map((r) => r.cells[0]), ["18%", "16%", "14%", "12%", "10%", "30%"]);
+  assert.equal(w.rows[5].title, "5 others");
+  assert.equal(w.rows[5].cells[1], "$15.00+", "the unpriced tokens are marked");
+  assert.equal(w.rows[5].params.color, "gray");
+  assert.equal(w.rows[5].kids.length, 0);
+  near(w.rows.reduce((a, r) => a + Number(r.params.bar), 0), 100);
+  assert.equal(whoOf(render(idx, { lang: "ru", settings: { window: "week" } })).rows[5].title, "Остальные 5");
+}));
+
+test("who spends: exactly six sessions show all six instead of \"1 other\"", withHome((home) => {
+  for (let n = 1; n <= 6; n++) writeSession(home, { n, cwd: `/synthetic/p${n}`, main: [[`m${n}`, NOW - HOUR, n]] });
+  const w = whoOf(render(indexAll(new SpendIndex({ home, now: () => NOW })), { lang: "en" }));
+  assert.deepEqual(w.rows.map((r) => r.title.split(" ")[0]), ["p6", "p5", "p4", "p3", "p2", "p1"]);
+}));
+
+test("spike mark: more than half of the window and a material amount; not for a small or an only session, never an event", withHome((home) => {
+  const t = NOW - HOUR;
+  const add = (idx, n, usd) => idx.addSession(sidOf(n), Math.floor(t / BUCKET_MS), "claude-opus-5-5", "m", [1, 0, 0, 0, 0, usd * 50_000]);
+  const page = (list, window = "5h") => {
+    const idx = new SpendIndex({ home, now: () => NOW });
+    list.forEach((usd, i) => add(idx, i + 1, usd));
+    const text = render(idx, { lang: "en", settings: { window } });
+    assert.ok(!/event=/.test(text));
+    return whoOf(text).rows.map((r) => r.params.sfimage ?? null);
+  };
+  assert.deepEqual(page([26, 10]), ["flame.fill", null]);
+  assert.deepEqual(page([24, 10]), [null, null], "under $25");
+  assert.deepEqual(page([30, 30]), [null, null], "exactly half");
+  assert.deepEqual(page([80]), [null], "the only session");
+  assert.deepEqual(page([26, 10], "week"), [null, null], "a week needs $100");
+  assert.deepEqual(page([120, 10], "week"), ["flame.fill", null]);
+}));
 
 test("no transcripts folder: unknown, nothing to count", () => {
   const idx = new SpendIndex({ home: "/nonexistent-home-for-spend", now: () => NOW });

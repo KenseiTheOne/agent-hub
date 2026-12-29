@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Claude Code token spend journal: when and how many tokens were spent, by day, model and token type, and what that
-// would cost at API list prices.
+// Claude Code token spend journal: when and how many tokens were spent, by day, model, token type and session, and
+// what that would cost at API list prices.
 //
 // <agenthub.title>Claude Code Расход</agenthub.title>
 // <agenthub.title lang="en">Claude Code Spend</agenthub.title>
-// <agenthub.version>0.2.4</agenthub.version>
+// <agenthub.version>0.3.0</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
-// <agenthub.desc>Журнал расхода токенов Claude Code: сколько и когда потрачено, стоимость по ценам API за день, неделю и месяц</agenthub.desc>
-// <agenthub.desc lang="en">Claude Code token spend journal: how much and when, and the cost at API list prices per day, week and month</agenthub.desc>
+// <agenthub.desc>Журнал расхода токенов Claude Code: сколько и когда потрачено, стоимость по ценам API за день, неделю и месяц, какие сессии тратят больше всех</agenthub.desc>
+// <agenthub.desc lang="en">Claude Code token spend journal: how much and when, and the cost at API list prices per day, week and month, and which sessions spend the most</agenthub.desc>
 // <agenthub.requires name="Claude Code" url="https://claude.com/product/claude-code" check="~/.claude">агент, чей расход токенов считает плагин</agenthub.requires>
 // <agenthub.requires lang="en" name="Claude Code">the agent whose token spend this plugin counts</agenthub.requires>
 // <agenthub.status value="ok" label="Расход посчитан">Числа посчитаны по журналам сессий Claude Code</agenthub.status>
@@ -17,14 +17,20 @@
 // <agenthub.status value="unknown" lang="en" label="Can't read transcripts">The Claude Code transcripts folder is missing or unreadable</agenthub.status>
 // <agenthub.type>streamable</agenthub.type>
 // <agenthub.platforms>macos,windows</agenthub.platforms>
-// <agenthub.fsRead>~/.claude/projects/*/*.jsonl — только числа usage, модель, время и requestId/message.id из ответов модели; текст переписки не берётся и не пишется</agenthub.fsRead>
-// <agenthub.fsRead lang="en">~/.claude/projects/*/*.jsonl — only usage numbers, model, time and requestId/message.id of model responses; no conversation text is taken or written</agenthub.fsRead>
-// <agenthub.fsRead>~/.claude/projects/*/*/subagents/agent-*.jsonl — то же для субагентов</agenthub.fsRead>
-// <agenthub.fsRead lang="en">~/.claude/projects/*/*/subagents/agent-*.jsonl — the same for subagents</agenthub.fsRead>
-// <agenthub.fsRead>~/.claude/projects/*/*/subagents/workflows/wf_*/agent-*.jsonl — то же для агентов фоновых прогонов Workflow</agenthub.fsRead>
-// <agenthub.fsRead lang="en">~/.claude/projects/*/*/subagents/workflows/wf_*/agent-*.jsonl — the same for background Workflow agents</agenthub.fsRead>
+// <agenthub.fsRead>~/.claude/projects/*/*.jsonl — числа usage, модель, время и requestId/message.id из ответов модели, id сессии из имени файла; папка сессии и время её начала — только для подписи на странице, не сохраняются; текст переписки не берётся и не пишется</agenthub.fsRead>
+// <agenthub.fsRead lang="en">~/.claude/projects/*/*.jsonl — usage numbers, model, time and requestId/message.id of model responses, the session id from the file name; the session's folder and start time only for its label on the page, not stored; no conversation text is taken or written</agenthub.fsRead>
+// <agenthub.fsRead>~/.claude/projects/*/*/subagents/agent-*.jsonl — те же числа usage для субагентов, в счёт их сессии</agenthub.fsRead>
+// <agenthub.fsRead lang="en">~/.claude/projects/*/*/subagents/agent-*.jsonl — the same usage numbers for subagents, counted toward their session</agenthub.fsRead>
+// <agenthub.fsRead>~/.claude/projects/*/*/subagents/workflows/wf_*/agent-*.jsonl — те же числа usage для агентов фоновых прогонов Workflow, в счёт их сессии</agenthub.fsRead>
+// <agenthub.fsRead lang="en">~/.claude/projects/*/*/subagents/workflows/wf_*/agent-*.jsonl — the same usage numbers for background Workflow agents, counted toward their session</agenthub.fsRead>
+// <agenthub.fsRead>$AGENTHUB_USAGE_FILE — время сброса 5-часового и недельного лимита: с какого момента считать «Кто тратит»</agenthub.fsRead>
+// <agenthub.fsRead lang="en">$AGENTHUB_USAGE_FILE — reset times of the 5-hour and weekly limits: where the "Who spends" window starts</agenthub.fsRead>
+// <agenthub.fsRead>$AGENTHUB_CLAUDE_SESSIONS_FILE — имена открытых сессий для «Кто тратит» и кнопки «Перейти во вкладку»; не сохраняются</agenthub.fsRead>
+// <agenthub.fsRead lang="en">$AGENTHUB_CLAUDE_SESSIONS_FILE — names of open sessions for "Who spends" and its "Switch to tab" buttons; not stored</agenthub.fsRead>
+// <agenthub.effects>session.focus</agenthub.effects>
 // <agenthub.action id="set-alert" level="immediate" arg="amount:^(?:0|10|25|50|100|200|500)$" title="Set the daily spend alert" title-ru="Задать порог уведомления о расходе за день">spend.mjs --action set-alert {amount}</agenthub.action>
 // <agenthub.action id="set-range" level="immediate" arg="days:^(?:14|30)$" title="Show 14 or 30 days" title-ru="Показывать 14 или 30 дней">spend.mjs --action set-range {days}</agenthub.action>
+// <agenthub.action id="set-window" level="immediate" arg="window:^(?:5h|week)$" title="Show who spends in the 5-hour or the weekly window" title-ru="Показывать, кто тратит, за 5 часов или за неделю">spend.mjs --action set-window {window}</agenthub.action>
 // <agenthub.contract>3</agenthub.contract>
 // <agenthub.icon symbol="dollarsign.circle" color="#30D158"></agenthub.icon>
 // <agenthub.push key="daily-over" kind="plugin" cooldown="12h">Расход за день превысил порог</agenthub.push>
@@ -37,9 +43,17 @@
 // dropped — it never reaches the output, the cache or a log.
 //
 // Indexing is incremental: per file the byte offset of the last complete line plus size, mtime and inode are kept in
-// PluginData/index.json together with daily buckets and the hashed dedupe keys of the kept days. Files last modified
-// before the horizon (the earlier of the month start and 29 days before today) are not opened at all. The first run reads
-// whatever is inside the horizon in slices and prints progress frames; later runs read only appended bytes.
+// PluginData/index.json (file paths hashed) together with daily buckets, 5-minute buckets per session for the last 8 days
+// and the hashed dedupe keys of the kept days. Files last modified before the horizon (the earlier of the month start and
+// 29 days before today) are not opened at all. The first run reads whatever is inside the horizon in slices and prints
+// progress frames; later runs read only appended bytes.
+//
+// "Who spends": the sessions of the current 5-hour or weekly limit window by their share of this computer's spend.
+// Subagent and Workflow transcripts count toward the session whose folder they are in. The window starts at the reset
+// time from the hub's quota cache minus 5 h / 7 d; without a known reset — the last 5 hours / 7 days, and the page says
+// so. A share is a proxy at API prices, never a percent of the limit: Anthropic doesn't publish the limit's weighting. The
+// index holds only session UUIDs; a session's name (open ones, from the hub's sessions file) or folder and start time
+// (from the head of its transcript) are read when the page is drawn and never written.
 //
 // Cost is an API list price equivalent (PRICES below, with an as-of date) — not a bill: on a subscription you pay a
 // flat fee. Unknown models are counted in tokens and shown without a cost.
@@ -47,15 +61,15 @@
 // The page uses the hub's chart elements (hub 0.1.3: chart=bars, chart=share, bar=, spark=); an older hub draws the
 // same lines as plain text.
 //
-// Events: daily-over:<YYYYMMDD> — today's cost reached the threshold the human picked on the page. The set-alert and
-// set-range actions write PluginData/settings.json. stdin: refresh / fileChanged — rescan now; actionResult — redraw.
+// Events: daily-over:<YYYYMMDD> — today's cost reached the threshold the human picked on the page. The set-alert,
+// set-range and set-window actions write PluginData/settings.json. stdin: refresh / fileChanged — rescan now; actionResult — redraw.
 //
 // For tests: AGENTHUB_SPEND_TICK_MS (rescan interval, default 30 s), AGENTHUB_TEST_NOW (ISO time).
 
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -271,7 +285,23 @@ const MAX_LINE = 64 * 1024 * 1024;
 const HOT_MAX = 20_000; // requests kept in memory for the max-merge of later duplicate lines
 // Days kept: the 30-day chart (the month start may be further back — the horizon is the earlier of the two).
 export const DAYS_KEPT = 30;
-const INDEX_VERSION = 2; // 2 (0.2.0): 30 days, no per-session and per-hour buckets — an older index is rebuilt once
+// 2 (0.2.0): 30 days, no per-session and per-hour buckets. 3 (0.3.0): recent buckets per session, file paths hashed.
+// An index of another version is rebuilt once.
+const INDEX_VERSION = 3;
+// Per-session buckets: 5 minutes — every time zone offset and the usual reset times fall on such a boundary, so a window
+// (and a local day) is a whole number of buckets; a reset off the grid moves the start by at most 2.5 minutes. Kept for 8
+// days: the weekly window plus a day.
+export const BUCKET_MS = 300_000;
+export const SESSION_DAYS = 8;
+const DAY_MS = 86_400_000;
+const bucketOf = (ms) => Math.floor(ms / BUCKET_MS);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// The session a transcript belongs to — from its path only: <project>/<sessionId>.jsonl or <project>/<sessionId>/subagents/….
+// "" — not a session id (counted, but only in the "others" row).
+const sessionOfPath = (name) => {
+  const id = name.replace(/\.jsonl$/, "").toLowerCase();
+  return UUID_RE.test(id) ? id : "";
+};
 
 function safeReaddir(p) {
   try {
@@ -315,14 +345,19 @@ export function parseUsageLine(text) {
 // ---------- the index ----------
 export class SpendIndex {
   constructor({ home = homedir(), cachePath = null, now = () => Date.now(), sliceBytes = 64 * 1024 * 1024 } = {}) {
+    this.home = home;
     this.projects = join(home, ".claude", "projects");
     this.cachePath = cachePath;
     this.now = now;
     this.sliceBytes = sliceBytes;
     this.days = {}; // day → { m: {mk: vals}, k: {sub: {mk: vals}, wf: {mk: vals}} }
+    this.sessions = {}; // session id → { bucket: { m: {mk: vals}, a: {mk: vals} } }: m — the session itself, a — its agents
+    this.recent = -Infinity; // the first kept 5-minute bucket (set by prune)
     this.keys = new Map(); // hashed request key → day
-    this.hot = new Map(); // hashed request key → { day, mk, kind, vals }
-    this.files = {}; // path relative to projects → [size, mtimeMs, ino, offset]
+    this.hot = new Map(); // hashed request key → { day, mk, kind, vals, sid, ses } (ses — the kind in the session buckets)
+    this.files = {}; // hashed path relative to projects → [size, mtimeMs, ino, offset]
+    this.where = new Map(); // session id → { dir: its project folder, born: creation time of its oldest file }; memory only
+    this.heads = new Map(); // session id → { folder, start } from the transcript head; memory only
     this.pending = [];
     this.progress = { files: 0, total: 0, bytes: 0, totalBytes: 0 };
     this.indexedOnce = false;
@@ -348,6 +383,7 @@ export class SpendIndex {
     }
     if (!c || c.v !== INDEX_VERSION || typeof c.days !== "object" || typeof c.files !== "object") return;
     this.days = c.days || {};
+    this.sessions = c.sessions && typeof c.sessions === "object" ? c.sessions : {};
     this.files = c.files || {};
     for (const [day, s] of Object.entries(c.keys || {})) {
       if (typeof s !== "string") continue;
@@ -362,7 +398,7 @@ export class SpendIndex {
     const keys = {};
     for (const [h, day] of this.keys) (keys[day] ||= []).push(h);
     for (const d of Object.keys(keys)) keys[d] = keys[d].join("");
-    const body = JSON.stringify({ v: INDEX_VERSION, indexedOnce: this.indexedOnce, indexedAt: this.indexedAt, days: this.days, keys, files: this.files });
+    const body = JSON.stringify({ v: INDEX_VERSION, indexedOnce: this.indexedOnce, indexedAt: this.indexedAt, days: this.days, sessions: this.sessions, keys, files: this.files });
     try {
       mkdirSync(dirname(this.cachePath), { recursive: true });
       const tmp = `${this.cachePath}.tmp`;
@@ -372,8 +408,20 @@ export class SpendIndex {
     } catch {}
   }
 
-  // Drop days before the horizon (buckets and keys).
+  // Drop days before the horizon (buckets and keys) and session buckets older than SESSION_DAYS.
   prune() {
+    const recent = bucketOf(this.now() - SESSION_DAYS * DAY_MS);
+    if (recent > this.recent) {
+      this.recent = recent;
+      for (const [sid, bs] of Object.entries(this.sessions)) {
+        for (const b of Object.keys(bs)) {
+          if (Number(b) >= recent) continue;
+          delete bs[b];
+          this.dirty = true;
+        }
+        if (!Object.keys(bs).length) delete this.sessions[sid];
+      }
+    }
     const hk = dayKey(this.horizon());
     if (hk === this.horizonKey) return;
     this.horizonKey = hk;
@@ -395,7 +443,7 @@ export class SpendIndex {
     const found = [];
     const top = safeReaddir(this.projects);
     this.sourceMissing = !top.length && !safeStatDir(this.projects);
-    const add = (rel, kind) => {
+    const add = (rel, kind, dir, name) => {
       let st;
       try {
         st = statSync(join(this.projects, rel));
@@ -403,22 +451,30 @@ export class SpendIndex {
         return;
       }
       if (!st.isFile() || st.mtimeMs < horizon) return;
-      found.push({ rel, kind, size: st.size, mtimeMs: st.mtimeMs, ino: st.ino });
+      const sid = sessionOfPath(name);
+      const born = st.birthtimeMs || st.mtimeMs;
+      const w = this.where.get(sid);
+      if (!w) this.where.set(sid, { dir, born });
+      else {
+        if (born < w.born) w.born = born;
+        if (kind === "main") w.dir = dir;
+      }
+      found.push({ rel, id: this.fileId(rel), kind, sid, size: st.size, mtimeMs: st.mtimeMs, ino: st.ino });
     };
     for (const p of top) {
       if (!p.isDirectory() || p.name.startsWith(".")) continue;
       for (const e of safeReaddir(join(this.projects, p.name))) {
         if (e.name.startsWith(".")) continue;
-        if (e.isFile() && e.name.endsWith(".jsonl")) add(join(p.name, e.name), "main");
+        if (e.isFile() && e.name.endsWith(".jsonl")) add(join(p.name, e.name), "main", p.name, e.name);
         else if (e.isDirectory()) {
           const sub = join(p.name, e.name, "subagents");
           for (const a of safeReaddir(join(this.projects, sub))) {
-            if (a.isFile() && /^agent-[\w.-]+\.jsonl$/.test(a.name)) add(join(sub, a.name), "sub");
+            if (a.isFile() && /^agent-[\w.-]+\.jsonl$/.test(a.name)) add(join(sub, a.name), "sub", p.name, e.name);
             else if (a.isDirectory() && a.name === "workflows") {
               for (const w of safeReaddir(join(this.projects, sub, "workflows"))) {
                 if (!w.isDirectory() || !/^wf_[\w-]{1,64}$/.test(w.name)) continue;
                 for (const f of safeReaddir(join(this.projects, sub, "workflows", w.name))) {
-                  if (f.isFile() && /^agent-[\w.-]+\.jsonl$/.test(f.name)) add(join(sub, "workflows", w.name, f.name), "wf");
+                  if (f.isFile() && /^agent-[\w.-]+\.jsonl$/.test(f.name)) add(join(sub, "workflows", w.name, f.name), "wf", p.name, e.name);
                 }
               }
             }
@@ -426,16 +482,16 @@ export class SpendIndex {
         }
       }
     }
-    const seen = new Set(found.map((f) => f.rel));
-    for (const rel of Object.keys(this.files)) {
-      if (!seen.has(rel)) {
-        delete this.files[rel];
+    const seen = new Set(found.map((f) => f.id));
+    for (const id of Object.keys(this.files)) {
+      if (!seen.has(id)) {
+        delete this.files[id];
         this.dirty = true;
       }
     }
     const pending = [];
     for (const f of found) {
-      const s = this.files[f.rel];
+      const s = this.files[f.id];
       if (s && s[2] === f.ino && s[3] <= f.size && s[0] === f.size && s[1] === f.mtimeMs) continue;
       // replaced or truncated — from the start: the dedupe keys keep already counted requests from counting twice
       if (s && (s[2] !== f.ino || f.size < s[3])) s[3] = 0;
@@ -445,6 +501,14 @@ export class SpendIndex {
     this.pending = pending;
     this.progress = { files: 0, total: pending.length, bytes: 0, totalBytes: pending.reduce((a, f) => a + Math.max(0, f.size - f.offset), 0) };
     return pending.length;
+  }
+
+  // The name a file goes by in the index: a hash, so no project folder names are written (memoized: every scan asks).
+  fileId(rel) {
+    this.ids ||= new Map();
+    let id = this.ids.get(rel);
+    if (!id) this.ids.set(rel, (id = hashKey(rel)));
+    return id;
   }
 
   get indexing() {
@@ -460,7 +524,7 @@ export class SpendIndex {
       if (f.done) {
         this.pending.shift();
         this.progress.files++;
-        this.files[f.rel] = [f.size, f.mtimeMs, f.ino, f.offset];
+        this.files[f.id] = [f.size, f.mtimeMs, f.ino, f.offset];
         this.dirty = true;
       }
     }
@@ -523,7 +587,7 @@ export class SpendIndex {
           f.skip = false;
         }
         f.offset += nl + 1;
-        for (const l of lines) this.ingest(l, f.kind);
+        for (const l of lines) this.ingest(l, f.kind, f.sid);
       }
     } finally {
       closeSync(fd);
@@ -531,13 +595,15 @@ export class SpendIndex {
     return used;
   }
 
-  ingest(text, kind) {
+  ingest(text, kind, sid = "") {
     const r = parseUsageLine(text);
     if (!r) return;
     const day = dayKey(r.ms);
     if (this.horizonKey && day < this.horizonKey) return;
     const prompt = r.vals[IN] + r.vals[CW5] + r.vals[CW1] + r.vals[CR];
     const mk = modelKey(r.model, { fast: r.fast, prompt });
+    const ses = kind === "main" ? "m" : "a";
+    const bucket = bucketOf(r.ms);
     if (r.key) {
       const h = hashKey(r.key);
       const hot = this.hot.get(h);
@@ -552,12 +618,22 @@ export class SpendIndex {
             any = true;
           }
         }
-        if (any) this.addBuckets(hot.day, hot.mk, hot.kind, delta);
+        if (any) {
+          this.addBuckets(hot.day, hot.mk, hot.kind, delta);
+          this.addSession(hot.sid, hot.bucket, hot.mk, hot.ses, delta);
+        }
+        // the same request in two sessions (a resumed or forked session copies the history): it stays with the older one
+        if (sid !== hot.sid && this.isOlder(sid, hot.sid)) {
+          this.addSession(hot.sid, hot.bucket, hot.mk, hot.ses, hot.vals.map((x) => -x));
+          this.addSession(sid, hot.bucket, hot.mk, ses, hot.vals);
+          hot.sid = sid;
+          hot.ses = ses;
+        }
         return;
       }
       if (this.keys.has(h)) return; // counted in an earlier run
       this.keys.set(h, day);
-      this.hot.set(h, { day, mk, kind, vals: r.vals.slice() });
+      this.hot.set(h, { day, mk, kind, vals: r.vals.slice(), sid, ses, bucket });
       if (this.hot.size > HOT_MAX) {
         let drop = HOT_MAX / 2;
         for (const k of this.hot.keys()) {
@@ -567,6 +643,44 @@ export class SpendIndex {
       }
     }
     this.addBuckets(day, mk, kind, r.vals);
+    this.addSession(sid, bucket, mk, ses, r.vals);
+  }
+
+  // Was session a started before session b? By the creation time of their files; an unattributed file is never older.
+  isOlder(a, b) {
+    if (!a || !b) return Boolean(a);
+    return (this.where.get(a)?.born ?? Infinity) < (this.where.get(b)?.born ?? Infinity);
+  }
+
+  addSession(sid, bucket, mk, ses, vals) {
+    if (bucket < this.recent) return;
+    const s = (this.sessions[sid] ||= {});
+    const b = (s[bucket] ||= {});
+    const v = addTo(((b[ses] ||= {})[mk] ||= zero()), vals);
+    this.dirty = true;
+    if (v.some((x) => x > 0)) return;
+    // moved to another session: no empty shells
+    delete b[ses][mk];
+    if (!Object.keys(b[ses]).length) delete b[ses];
+    if (!Object.keys(b).length) delete s[bucket];
+    if (!Object.keys(s).length) delete this.sessions[sid];
+  }
+
+  // A session's folder name and start time for its label, from the head of its transcript: read when the page is drawn,
+  // kept in memory only. null — no transcript or nothing usable in its head.
+  headOf(sid) {
+    if (this.heads.has(sid)) return this.heads.get(sid);
+    let dirs = [this.where.get(sid)?.dir];
+    // nothing scanned yet (a paused hub): look for the session's file
+    if (!dirs[0]) dirs = safeReaddir(this.projects).filter((e) => e.isDirectory()).map((e) => e.name);
+    for (const dir of dirs) {
+      const h = readHead(join(this.projects, dir, `${sid}.jsonl`), dir, this.home);
+      if (!h) continue;
+      // a transcript of a few lines may not have both yet: asked again next time
+      if (h.folder !== null && h.start !== null) this.heads.set(sid, h);
+      return h;
+    }
+    return null;
   }
 
   addBuckets(day, mk, kind, vals) {
@@ -575,6 +689,46 @@ export class SpendIndex {
     if (kind !== "main") addTo(((d.k[kind] ||= {})[mk] ||= zero()), vals);
     this.dirty = true;
   }
+}
+
+// The first HEAD_BYTES of a transcript → { folder: the last component of the session's folder ("" — the home folder; null —
+// unknown), start: ms | null } | null. The folder is `cwd` of the line that matches the project folder's name (Claude Code
+// writes a folder with every non-alphanumeric character as "-"), otherwise the first `cwd`.
+const HEAD_BYTES = 256 * 1024;
+function readHead(path, dir, home) {
+  let text;
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const buf = Buffer.allocUnsafe(HEAD_BYTES);
+      text = buf.toString("utf8", 0, readSync(fd, buf, 0, HEAD_BYTES, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  let start = null;
+  let cwd = null;
+  let exact = false;
+  for (const l of text.split("\n")) {
+    if (start !== null && exact) break;
+    let o;
+    try {
+      o = JSON.parse(l);
+    } catch {
+      continue;
+    }
+    if (start === null && typeof o?.timestamp === "string") {
+      const ms = Date.parse(o.timestamp);
+      if (Number.isFinite(ms)) start = ms;
+    }
+    if (exact || typeof o?.cwd !== "string" || !o.cwd) continue;
+    exact = o.cwd.replace(/[^A-Za-z0-9]/g, "-") === dir;
+    if (exact || cwd === null) cwd = o.cwd;
+  }
+  if (start === null && cwd === null) return null;
+  return { folder: cwd === null ? null : cwd === home ? "" : basename(cwd.replace(/\\/g, "/")) || cwd, start };
 }
 
 function safeStatDir(p) {
@@ -612,6 +766,23 @@ export const T = {
     tokens: (t) => `${t} токенов`,
     statTip: (t, n) => `${t} токенов · ${cntRu(n)} ${plural(n, "запрос", "запроса", "запросов")}`,
     indexing: (a, b, x, y) => `Считаю журналы: ${a} из ${b} файлов (${x} из ${y})`,
+    who: "Кто тратит",
+    window: "Окно лимита",
+    windowOpt: { "5h": "5 часов", week: "Неделя" },
+    windowKnown: (from, reset) => `с ${from}, сброс ${reset}`,
+    windowUnknown: { "5h": "последние 5 часов: время сброса неизвестно", week: "последние 7 дней: время сброса неизвестно" },
+    whoTotal: (c, n) => `Всего ${c} · ${cntRu(n)} ${plural(n, "сессия", "сессии", "сессий")}`,
+    whoCols: "Сессия¦Доля¦По ценам API¦Субагенты",
+    whoNone: "В этом окне запросов не было",
+    whoOthers: (n) => `Остальные ${cntRu(n)}`,
+    whoNote: "Доли расхода этого компьютера по ценам API, а не проценты лимита: как его считает Anthropic, неизвестно, другие устройства и claude.ai здесь не видны",
+    homeFolder: "домашняя папка",
+    session: (id) => `сессия ${id}`,
+    tipShare: (p, c) => `${p} расхода за окно · ${c}`,
+    tipSplit: (m, a, many) => `${many ? "Сами сессии" : "Сама сессия"} ${m} · субагенты и Workflow ${a}`,
+    tipStart: (d) => `Начата ${d}`,
+    tipSpike: "Больше половины расхода за окно",
+    focus: "Перейти во вкладку",
     byDay: "По дням",
     range: "Период",
     rangeOpt: (n) => `${n} дней`,
@@ -675,6 +846,23 @@ export const T = {
     tokens: (t) => `${t} tokens`,
     statTip: (t, n) => `${t} tokens · ${cntEn(n)} ${n === 1 ? "request" : "requests"}`,
     indexing: (a, b, x, y) => `Indexing transcripts: ${a} of ${b} files (${x} of ${y})`,
+    who: "Who spends",
+    window: "Limit window",
+    windowOpt: { "5h": "5 hours", week: "Week" },
+    windowKnown: (from, reset) => `since ${from}, resets ${reset}`,
+    windowUnknown: { "5h": "last 5 hours: the reset time is unknown", week: "last 7 days: the reset time is unknown" },
+    whoTotal: (c, n) => `Total ${c} · ${cntEn(n)} ${n === 1 ? "session" : "sessions"}`,
+    whoCols: "Session¦Share¦At API prices¦Subagents",
+    whoNone: "No requests in this window",
+    whoOthers: (n) => `${cntEn(n)} ${n === 1 ? "other" : "others"}`,
+    whoNote: "Shares of this computer's spend at API prices, not percents of the limit: how Anthropic weighs it isn't public, and other devices and claude.ai aren't seen here",
+    homeFolder: "home folder",
+    session: (id) => `session ${id}`,
+    tipShare: (p, c) => `${p} of the window's spend · ${c}`,
+    tipSplit: (m, a, many) => `${many ? "The sessions themselves" : "The session itself"} ${m} · subagents and Workflow ${a}`,
+    tipStart: (d) => `Started ${d}`,
+    tipSpike: "More than half of the window's spend",
+    focus: "Switch to tab",
     byDay: "By day",
     range: "Range",
     rangeOpt: (n) => `${n} days`,
@@ -738,14 +926,15 @@ const MODEL_COLOR = "#FF9F0A";
 
 export const ALERT_STEPS = [0, 10, 25, 50, 100, 200, 500];
 export const RANGES = [14, 30];
-export const DEFAULT_SETTINGS = Object.freeze({ alertUsd: 0, rangeDays: 14 });
+export const WINDOWS = ["5h", "week"];
+export const DEFAULT_SETTINGS = Object.freeze({ alertUsd: 0, rangeDays: 14, window: "5h" });
 
 export function readSettings(path) {
   try {
     const o = JSON.parse(readFileSync(path, "utf8"));
     const a = Number(o?.alertUsd);
     const r = Number(o?.rangeDays);
-    return { alertUsd: ALERT_STEPS.includes(a) ? a : 0, rangeDays: RANGES.includes(r) ? r : DEFAULT_SETTINGS.rangeDays };
+    return { alertUsd: ALERT_STEPS.includes(a) ? a : 0, rangeDays: RANGES.includes(r) ? r : DEFAULT_SETTINGS.rangeDays, window: WINDOWS.includes(o?.window) ? o.window : DEFAULT_SETTINGS.window };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -785,8 +974,143 @@ function fmtRatio(m, lang) {
   return { text: int ? String(r) : dec(r, 1, lang), int, r };
 }
 
+// ---------- who spends ----------
+const WINDOW_MS = { "5h": 5 * 3_600_000, week: 7 * DAY_MS };
+const SESSIONS_SHOWN = 5;
+// A session gets the quiet mark when it took more than half of the window's spend and at least this much (USD): in a window
+// with two or three small sessions one of them is always "more than half".
+export const SPIKE_SHARE = 50;
+export const SPIKE_USD = { "5h": 25, week: 100 };
+
+const readJson = (path) => {
+  if (!path) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+// The hub's quota cache → the next reset per window, ms: { "5h", week }; null — unknown (no file, no such row, or the
+// reset has passed: when the next 5-hour window starts depends on its first request, so nothing is assumed).
+export function readResets(path, now) {
+  const rows = readJson(path)?.rows;
+  const next = (win, test) => {
+    const r = Array.isArray(rows) ? rows.find((x) => x && typeof x === "object" && test(x)) : null;
+    const ms = typeof r?.resets_at === "string" ? Date.parse(r.resets_at) : NaN;
+    return ms > now && ms - now <= WINDOW_MS[win] + BUCKET_MS ? ms : null;
+  };
+  return { "5h": next("5h", (r) => r.kind === "session" || r.group === "session"), week: next("week", (r) => r.kind === "weekly_all") };
+}
+
+// The hub's sessions file → Map: session id → { name | null, verified }.
+export function readLive(path) {
+  const out = new Map();
+  const list = readJson(path)?.sessions;
+  for (const s of Array.isArray(list) ? list : []) {
+    const id = typeof s?.sessionId === "string" ? s.sessionId.toLowerCase() : "";
+    if (UUID_RE.test(id)) out.set(id, { name: typeof s.name === "string" ? clean(s.name, 60) || null : null, verified: s.verified === true });
+  }
+  return out;
+}
+
+// The window of a kind → { from, reset }: from — the start on the bucket grid, reset — ms or null (then from is "now minus
+// the length", rounded down).
+export function windowOf(kind, resets, now) {
+  const reset = resets?.[kind] ?? null;
+  return { from: reset === null ? bucketOf(now - WINDOW_MS[kind]) * BUCKET_MS : Math.round((reset - WINDOW_MS[kind]) / BUCKET_MS) * BUCKET_MS, reset };
+}
+
+// The spend since `from` by session, the biggest first → [{ sid, all, agents }] (sumModels results; sid "" — transcripts
+// without a session id).
+export function sessionsSince(idx, from) {
+  const first = bucketOf(from);
+  const out = [];
+  for (const [sid, bs] of Object.entries(idx.sessions)) {
+    const own = [];
+    const agents = [];
+    for (const [b, x] of Object.entries(bs)) {
+      if (Number(b) < first) continue;
+      if (x.m) own.push(x.m);
+      if (x.a) agents.push(x.a);
+    }
+    if (own.length || agents.length) out.push({ sid, all: sumModels([...own, ...agents]), agents: sumModels(agents) });
+  }
+  return out.sort((a, b) => b.all.cost - a.all.cost || tokensOf(b.all.v) - tokensOf(a.all.v));
+}
+
+function whoLines(idx, L, { lang, kind, resets, live, now, usdL, tok }) {
+  const w = windowOf(kind, resets, now);
+  const today = dayKey(now);
+  const when = (ms) => (dayKey(ms) === today ? fmtHm(ms) : `${fmtDay(dayKey(ms), lang)}, ${fmtHm(ms)}`);
+  const note = w.reset === null ? L.windowUnknown[kind] : L.windowKnown(when(w.from), when(Math.round(w.reset / 60_000) * 60_000)); // "11:59:59.98" is 12:00
+  const out = [line(L.who), line(`--${L.window}`, { segment: "true", note })];
+  for (const k of WINDOWS) out.push(line(`----${L.windowOpt[k]}`, k === kind ? { selected: "true" } : { action: "set-window", arg: k }));
+  const list = sessionsSince(idx, w.from);
+  if (!list.length) {
+    out.push(line(`--${L.whoNone}`, { color: "gray" }));
+    return out;
+  }
+  const total = list.reduce((a, s) => a + s.all.cost, 0);
+  const named = list.filter((s) => s.sid);
+  // one more row instead of "1 other"
+  const top = named.slice(0, list.length === SESSIONS_SHOWN + 1 ? SESSIONS_SHOWN + 1 : SESSIONS_SHOWN);
+  const rest = list.filter((s) => !top.includes(s));
+
+  // labels: the name of an open session, otherwise the folder and the start; equal ones get the start or the id's head
+  const shortWhen = (ms) => (dayKey(ms) === today ? fmtHm(ms) : ms > dayStart(now, 6) ? `${WD[lang][new Date(ms).getDay()]} ${fmtHm(ms)}` : fmtDay(dayKey(ms), lang).replace(/^\S+ /, ""));
+  const heads = new Map(top.map((s) => [s.sid, idx.headOf(s.sid)]));
+  const labelOf = (s) => {
+    const h = heads.get(s.sid);
+    const name = live.get(s.sid)?.name;
+    if (name) return { text: name, full: name, start: false };
+    const full = (h?.folder === "" ? L.homeFolder : clean(h?.folder ?? "", 60)) || L.session(s.sid.slice(0, 8));
+    // the title column holds ~25 characters: a long folder name is cut so that the start stays visible (the tooltip has it all)
+    return { text: h?.start ? `${clean(full, 16)} · ${shortWhen(h.start)}` : full, full, start: Boolean(h?.start) };
+  };
+  const labels = top.map(labelOf);
+  const dup = (i) => labels.some((x, j) => j !== i && x.text === labels[i].text);
+  const titles = top.map((s, i) => {
+    if (!dup(i)) return labels[i].text;
+    const start = heads.get(s.sid)?.start;
+    return `${labels[i].text} · ${!labels[i].start && start ? shortWhen(start) : s.sid.slice(0, 4)}`;
+  });
+
+  const cost = (x) => (x.unpriced ? (x.cost > 0 ? `${usdL(x.cost)}+` : L.noPrice) : usdL(x.cost));
+  const row = (title, all, agents, params) => {
+    const p = pctOf(all.cost, total);
+    const a = pctOf(agents.cost, all.cost);
+    return line(`----${title}`, {
+      cells: [total > 0 ? pctText(p) : "—", cost(all), agents.v[N] && all.cost > 0 ? pctText(a) : "—"].join("¦"),
+      cellColors: a > 50 ? `¦¦${SHARE_COLORS.wf}` : undefined, // most of it came from its agents
+      bar: num(p),
+      ...params(p),
+    });
+  };
+  const tip = (all, agents, p, many = false) => [L.tipShare(pctText(p), cost(all)), L.statTip(tok(tokensOf(all.v)), all.v[N]), L.tipSplit(usdL(Math.max(0, all.cost - agents.cost)), usdL(agents.cost), many)];
+  out.push(line(`--${L.whoTotal(usdL(total), list.length)}`, { table: "true", columns: L.whoCols, barColumn: "2" }));
+  top.forEach((s, i) => {
+    out.push(
+      row(clean(titles[i], 80), s.all, s.agents, (p) => {
+        const spike = list.length > 1 && p > SPIKE_SHARE && s.all.cost >= SPIKE_USD[kind];
+        const start = heads.get(s.sid)?.start;
+        const tips = [labels[i].full, ...(spike ? [L.tipSpike] : []), ...tip(s.all, s.agents, p), ...(start ? [L.tipStart(when(start))] : [])];
+        return { ...(spike ? { sfimage: "flame.fill", iconColor: "orange" } : {}), tooltip: tips.join(NL) };
+      }),
+    );
+    if (live.get(s.sid)?.verified) out.push(line(`------${L.focus}`, { effect: `session.focus ${s.sid}`, sfimage: "arrow.up.forward.app", icon: "true" }));
+  });
+  if (rest.length) {
+    const all = sumModels(rest.map((s) => s.all.byModel));
+    const agents = sumModels(rest.map((s) => s.agents.byModel));
+    out.push(row(L.whoOthers(rest.length), all, agents, (p) => ({ color: "gray", tooltip: [L.whoOthers(rest.length), ...tip(all, agents, p, rest.length > 1)].join(NL) })));
+  }
+  out.push(line(`--${L.whoNote}`, { color: "gray" }));
+  return out;
+}
+
 // ---------- the frame ----------
-export function render(idx, { lang = envLang(), settings = DEFAULT_SETTINGS, paused = false } = {}) {
+export function render(idx, { lang = envLang(), settings = DEFAULT_SETTINGS, paused = false, usageFile = null, sessionsFile = null } = {}) {
   const L = T[lang] || T.ru;
   const en = lang === "en";
   const now = idx.now();
@@ -864,6 +1188,13 @@ export function render(idx, { lang = envLang(), settings = DEFAULT_SETTINGS, pau
   const whole = (a) => `$${a}`;
   if (alert > 0 && today.cost >= alert) {
     out.push(line(L.over(whole(alert), usdL(today.cost)), { event: `daily-over:${todayK.replace(/-/g, "")}`, sfimage: "bell.badge", color: "orange" }));
+  }
+
+  // who spends: the sessions of the current 5-hour or weekly limit window
+  if (!missing) {
+    const kind = WINDOWS.includes(settings.window) ? settings.window : DEFAULT_SETTINGS.window;
+    out.push("---");
+    out.push(...whoLines(idx, L, { lang, kind, resets: readResets(usageFile, now), live: readLive(sessionsFile), now, usdL, tok }));
   }
 
   // by day: cost bars, the average, today highlighted; 14 / 30 days
@@ -996,21 +1327,24 @@ export function render(idx, { lang = envLang(), settings = DEFAULT_SETTINGS, pau
 }
 
 // ---------- action ----------
-// set-alert <amount> | set-range <days>: one setting changes, the other is kept.
+// set-alert <amount> | set-range <days> | set-window <5h|week>: one setting changes, the others are kept.
 function runAction(argv) {
   const i = argv.indexOf("--action");
   const [id, arg] = argv.slice(i + 1);
   const en = envLang() === "en";
   const dataDir = process.env.AGENTHUB_PLUGIN_DATA_PATH;
   const n = Number(arg);
-  const ok = (id === "set-alert" && ALERT_STEPS.includes(n)) || (id === "set-range" && RANGES.includes(n));
-  if (!ok || !dataDir) {
+  let change = null;
+  if (id === "set-alert" && ALERT_STEPS.includes(n)) change = { alertUsd: n };
+  else if (id === "set-range" && RANGES.includes(n)) change = { rangeDays: n };
+  else if (id === "set-window" && WINDOWS.includes(arg)) change = { window: arg };
+  if (!change || !dataDir) {
     console.log(`message=${en ? "Unknown action or value" : "Неизвестное действие или значение"}`);
     console.log("reason=bad-action");
     process.exit(3);
   }
   const path = join(dataDir, "settings.json");
-  const next = { ...readSettings(path), ...(id === "set-alert" ? { alertUsd: n } : { rangeDays: n }) };
+  const next = { ...readSettings(path), ...change };
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(`${path}.tmp`, JSON.stringify(next), { mode: 0o600 });
   renameSync(`${path}.tmp`, path);
@@ -1031,7 +1365,12 @@ function main() {
   const emit = (force = false) => {
     let text;
     try {
-      text = render(idx, { settings: settingsPath ? readSettings(settingsPath) : DEFAULT_SETTINGS, paused });
+      text = render(idx, {
+        settings: settingsPath ? readSettings(settingsPath) : DEFAULT_SETTINGS,
+        paused,
+        usageFile: process.env.AGENTHUB_USAGE_FILE,
+        sessionsFile: process.env.AGENTHUB_CLAUDE_SESSIONS_FILE,
+      });
     } catch (e) {
       text = brokenFrame(e);
     }

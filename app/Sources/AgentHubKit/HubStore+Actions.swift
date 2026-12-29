@@ -111,9 +111,10 @@ extension HubStore {
         await perform(id: "job.cancel", args: ["job": .string(job.id)], label: tr("Остановить: \(job.title ?? job.actionId ?? job.id)", "Stop: \(job.title ?? job.actionId ?? job.id)"))
     }
 
-    /// Call a primitive directly (panel forms: session launch, etc.).
+    /// Call a primitive directly (panel forms: session launch, etc.). `title` and `button` name the confirmation window; its
+    /// text is always the core's.
     @discardableResult
-    public func perform(id: String, args: [String: JSONValue]?, label: String) async -> Bool {
+    public func perform(id: String, args: [String: JSONValue]?, label: String, title: String? = nil, button: String? = nil) async -> Bool {
         guard busyAction == nil else { return false }
         busyAction = id
         defer { busyAction = nil }
@@ -121,7 +122,9 @@ extension HubStore {
             // "Try again" in the refusal window runs the whole thing once more, the confirmation included
             while true {
                 var outcome = try await client.invoke(id, args: args)
-                if case .needsConfirm(let req) = outcome {
+                if case .needsConfirm(var req) = outcome {
+                    if let title { req.title = title }
+                    if let button { req.button = button }
                     // an input action reached without its field (a banner button): the confirmation sheet asks for the text
                     if let field = req.input, let presenter {
                         guard let t = await presenter.prompt(InputPrompt(actionLabel: label, input: field, confirm: req.placed(sessions: sessions, actionLabel: label))) else { return false }

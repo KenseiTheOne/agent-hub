@@ -412,14 +412,8 @@ extension SessionInfo {
 
     /// The state in plain words.
     public var stateLabel: String {
-        switch status {
-        case "waiting":
-            if let w = waitingText { return tr("ждёт вас: \(w)", "needs you: \(w)") }
-            return tr("ждёт вас", "needs you")
-        case "busy": return tr("работает", "working")
-        case "idle": return tr("свободна", "idle")
-        default: return tr("состояние неизвестно", "status unknown")
-        }
+        if status == "waiting", let w = waitingText { return tr("ждёт вас: \(w)", "needs you: \(w)") }
+        return state.label
     }
 
     /// A "Needs you" row in the popover: "X is waiting for you" · what it waits for. If that is unknown (session files only, without
@@ -701,6 +695,7 @@ public enum Explain {
         "facts:tab-ambiguous", "facts:bridge-outdated", "facts:bridge-timeout", "facts:bridge-pickup-timeout",
         "facts:cmux-failed", "facts:cmux-timeout", "facts:cmux-output-too-large", "facts:cmux-bad-output",
         "facts:not-foreground", "facts:process-unknown", "facts:binding-unknown",
+        "facts:hook-no-cli", "facts:hook-busy", "facts:hook-setup-off",
     ]
 
     /// What `POST /awake` refuses with ("Stay awake with the lid closed", Awake.swift).
@@ -830,6 +825,12 @@ public enum Explain {
             return tr("Такой папки нет или путь не полный.", "That folder doesn't exist or the path isn't absolute.")
         case "facts:forbidden-cwd":
             return tr("В папках ~/.claude и самого хаба сессии не запускаются.", "Sessions can't be launched in ~/.claude or the hub's own folder.")
+        case "facts:hook-no-cli":
+            return tr("Хаб не нашёл эту программу на компьютере. Скопируйте команду и выполните её в терминале.", "The hub didn't find this program on the Mac. Copy the command and run it in a terminal.")
+        case "facts:hook-busy":
+            return tr("Подключение или отключение уже идёт — дождитесь конца.", "Connecting or disconnecting is already under way — wait for it to end.")
+        case "facts:hook-setup-off":
+            return tr("Подключение хука выключено в настройках хаба (config.json). Скопируйте команду и выполните её в терминале.", "Connecting the hook is turned off in the hub's config.json. Copy the command and run it in a terminal.")
         case "facts:offer-not-allowed":
             return tr("Промпт вводит только человек: плагин не может предложить запуск сессии.", "Only a person can enter a prompt: a plugin can't suggest launching a session.")
         case "facts:no-surface", "facts:unknown-surface", "facts:workspace-mismatch", "facts:no-cmux-session", "facts:no-tab":
@@ -1086,6 +1087,15 @@ extension JournalEntry {
             let who = by == "app" ? tr("приложение", "app") : by == "cli" ? tr("терминал", "terminal") : nil
             let base = on ? tr("«Не спать с закрытой крышкой» включено", "Stay awake with the lid closed: on") : tr("«Не спать с закрытой крышкой» выключено", "Stay awake with the lid closed: off")
             return who.map { tr("\(base) (кем: \($0))", "\(base) (by \($0))") } ?? base
+        case "hook-setup-start":
+            let title = HookSetupText.agentTitle(fields["agent"]?.stringValue)
+            return fields["op"]?.stringValue == "disconnect" ? tr("Отключаю хук: \(title)", "Disconnecting the hook: \(title)") : tr("Подключаю хук: \(title)", "Connecting the hook: \(title)")
+        case "hook-setup":
+            let title = HookSetupText.agentTitle(fields["agent"]?.stringValue)
+            let off = fields["op"]?.stringValue == "disconnect"
+            if fields["ok"]?.boolValue == true { return off ? tr("Хук отключён: \(title)", "Hook disconnected: \(title)") : tr("Хук подключён: \(title)", "Hook connected: \(title)") }
+            let why = HookSetupText.reason(fields["reason"]?.stringValue)
+            return off ? tr("Хук не отключился: \(title) — \(why)", "Hook not disconnected: \(title) — \(why)") : tr("Хук не подключился: \(title) — \(why)", "Hook not connected: \(title) — \(why)")
         case "awake-low-battery":
             // the battery guard: the daemon brought sleep back by itself
             guard let charge = fields["charge"]?.intValue else { return tr("Мало заряда — сон возвращён", "Low battery — sleep is back") }
@@ -1189,7 +1199,7 @@ extension JournalEntry {
         type.hasPrefix("action") || type.hasPrefix("estop") || type.hasPrefix("plugin-installed") || type.hasPrefix("plugin-updated")
             || type == "plugin-removed-by-user" || type == "app-requirement-changed" || type == "settings-changed"
             || type == "shutdown-requested" || type == "app-launch" || type == "awake-set" || type == "awake-failed"
-            || type == "hub-update-start" || type == "hub-update-switch" || type == "hub-update-installed" || type == "hub-update-failed"
+            || type == "hook-setup" || type == "hub-update-start" || type == "hub-update-switch" || type == "hub-update-installed" || type == "hub-update-failed"
     }
 
     /// The entry target: action, plugin, session, hub version (label in hub-update-*). An action offer id (16 hex,

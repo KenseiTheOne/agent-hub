@@ -65,6 +65,9 @@ const CORE_MESSAGES = {
     "hook.stdin": "Ввод в терминал процесса",
     "hook.permissions": "Права",
     "push.rule.session-waiting": "Сессия ждёт вас",
+    "push.rule.session-finished": "Сессия закончила",
+    "push.rule.session-silent": "Сессия давно молчит",
+    "push.rule.session-limit-over": "Лимит снят, сессия стоит",
     "push.rule.source-broken": "Плагин не может прочитать данные",
     "push.rule.auth-failed": "Сервис не принял токен",
     "push.rule.plugin-error": "Плагин перестал работать",
@@ -131,6 +134,14 @@ const CORE_MESSAGES = {
     "idle.sessions.busy-asking": (p) => `${p.n} ${plural.ru(p.n, "сессия работает и ждёт", "сессии работают и ждут", "сессий работают и ждут")} ответа на шаг: ${p.names}`,
     // a session waiting for an answer does nothing by itself: sleep does not affect it, after shutdown — claude --resume (lib/idle.mjs)
     "idle.sessions.waiting": (p) => `${p.n} ${plural.ru(p.n, "сессия ждёт", "сессии ждут", "сессий ждут")} ответа: ${p.names} — ответить можно и после включения`,
+    // the part before " — " goes into the card title: "OK, but at 05:00 a session goes on"
+    "idle.sessions.resuming": (p) => {
+      const who = p.n === 1 ? "сессия" : `${p.n} ${plural.ru(p.n, "сессия", "сессии", "сессий")}`;
+      const verb = p.n === 1 ? "продолжит работу" : "продолжат работу";
+      if (!p.at) return `${p.n === 1 ? "Сессия" : who} ${verb} — когда сбросится лимит: ${p.names}`;
+      const when = p.date ? `${String(p.date.getDate()).padStart(2, "0")}.${String(p.date.getMonth() + 1).padStart(2, "0")} в ${p.at}` : `В ${p.at}`;
+      return `${when} ${verb} ${who} — сброс лимита: ${p.names}`;
+    },
     "idle.sessions.unknown": "Не знаю про сессии: плагин сессий не ответил",
     "idle.sessions.unsure": (p) => `Не знаю про сессии: ${p.why || "плагин сессий сам не уверен"}`,
     "idle.plugin.failed": (p) => `${p.title}: сбой — ${p.last ? `последнее: ${p.last}${p.at ? ` (${p.at})` : ""}` : "не знаю, тихо ли у него"}`,
@@ -179,6 +190,9 @@ const CORE_MESSAGES = {
     "hook.stdin": "Input to a process terminal",
     "hook.permissions": "Permissions",
     "push.rule.session-waiting": "A session needs you",
+    "push.rule.session-finished": "A session finished",
+    "push.rule.session-silent": "A session has gone silent",
+    "push.rule.session-limit-over": "The limit has reset, a session stands still",
     "push.rule.source-broken": "Plugin can't read its data",
     "push.rule.auth-failed": "Service rejected the token",
     "push.rule.plugin-error": "Plugin stopped working",
@@ -240,6 +254,10 @@ const CORE_MESSAGES = {
     "idle.sessions.busy": (p) => `${p.n} ${plural.en(p.n, "session is", "sessions are")} working: ${p.names}`,
     "idle.sessions.busy-asking": (p) => `${p.n} ${plural.en(p.n, "session is", "sessions are")} working with a step waiting for a reply: ${p.names}`,
     "idle.sessions.waiting": (p) => `${p.n} ${plural.en(p.n, "session is", "sessions are")} waiting for a reply: ${p.names} — ${p.n === 1 ? "it" : "they"} can wait until the Mac is back on`,
+    "idle.sessions.resuming": (p) => {
+      const when = !p.at ? "" : p.date ? ` on ${p.date.toLocaleDateString("en-US", { month: "short", day: "numeric" })} at ${p.at}` : ` at ${p.at}`;
+      return `${p.n === 1 ? "Resuming a session" : `Resuming ${p.n} sessions`}${when} — when the limit resets: ${p.names}`;
+    },
     "idle.sessions.unknown": "Not sure about sessions: the sessions plugin hasn't reported",
     "idle.sessions.unsure": (p) => `Not sure about sessions: ${p.why || "the sessions plugin isn't sure itself"}`,
     "idle.plugin.failed": (p) => `${p.title}: failed — ${p.last ? `last known: ${p.last}${p.at ? ` (${p.at})` : ""}` : "can't tell whether it's quiet"}`,

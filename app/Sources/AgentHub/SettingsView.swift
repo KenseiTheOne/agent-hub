@@ -116,17 +116,8 @@ struct SettingsView: View {
                         Text(tr("Служба хаба", "Hub service")).font(.system(size: 13, weight: .semibold))
                         Text(store.connection.isLive ? tr("Хаб работает", "Hub running") : tr("Хаб не отвечает", "Hub not responding")).font(.system(size: 12))
                         Text(store.client.socketPath).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.white.opacity(0.55)).textSelection(.enabled)
-                        // the Claude Code hook as the hub sees it (`/state.hook`); an older daemon — nothing
-                        if let hook = store.state?.hook {
-                            if let line = HookText.lastEvent(hook) {
-                                Text(line).font(.system(size: 12)).foregroundStyle(.white.opacity(0.7)).padding(.top, 4)
-                            } else if HookText.shows(hook) {
-                                Text(HookText.title).font(.system(size: 12, weight: .semibold)).padding(.top, 4)
-                                Text(HookText.detail(hook)).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
-                                Text(HookText.command(hook)).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(.white.opacity(0.55)).textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                        // the hook as the hub sees it (`/state.hook`, `/state.hookSetup`); an older daemon — nothing
+                        if let hook = store.state?.hook { HookSettings(store: store, hook: hook).padding(.top, 4) }
                     }
                 }
             }

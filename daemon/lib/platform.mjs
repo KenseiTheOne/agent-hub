@@ -419,6 +419,21 @@ export function gitCommand({ platform = PLATFORM } = {}) {
   return platform === "darwin" ? "/usr/bin/git" : "git";
 }
 
+// What lib/git.mjs (reading the repositories sessions work in) needs from macOS; other platforms have no such sandbox, so git
+// is not run there at all. gitDirs — where a real git binary may be, in xcode-select's order (its choice is the link
+// xcodeSelect), then Homebrew; shim — /usr/bin/git, which opens the "install the command line developer tools" window when
+// there are no tools. guardedHome, guardedRoot — folders macOS asks the user about, and other volumes.
+export const MAC_GIT = Object.freeze({
+  shim: "/usr/bin/git",
+  xcodeSelect: "/var/db/xcode_select_link",
+  gitDirs: Object.freeze(["/Applications/Xcode.app/Contents/Developer/usr/bin", "/Library/Developer/CommandLineTools/usr/bin", "/opt/homebrew/bin", "/usr/local/bin"]),
+  sandboxExec: "/usr/bin/sandbox-exec",
+  path: "/usr/bin:/bin",
+  no: "/usr/bin/false", // a program that only refuses: for askpass, ssh, editor
+  guardedHome: Object.freeze(["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage", "Library/Containers", "Library/Group Containers"]),
+  guardedRoot: Object.freeze(["/Volumes", "/Network", "/net", "/home"]),
+});
+
 // A process that must outlive the daemon's exit (the hub update watchdog): its own process group — launchd kills
 // the job's group when the daemon exits. On Windows no separate console is needed, just no window.
 export function detachedSpawnOptions({ platform = PLATFORM } = {}) {

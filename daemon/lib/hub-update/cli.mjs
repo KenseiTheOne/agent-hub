@@ -1263,7 +1263,7 @@ async function awakeOffer({ config, isLiveHome, yes = false, ask = true }) {
 
 // What the hub itself puts in its directory (top level). --purge deletes the whole directory only if it contains
 // nothing else: a typo in `--home ~/Projects` must not wipe the projects folder.
-const HUB_TOP = new Set(["config.json", "settings.json", "journal.jsonl", "journal.jsonl.1", "journal-audit.jsonl", "journal-audit.jsonl.1", "app-pin.json", "jobs.json", "streams.json", "daemon.lock", "verified-code.json", "hook-seen.json", "push-state.json", "plugins.lock", "hub.sock", "ESTOP", "Versions", "HubUpdate", "Builtin", "Plugins", "PluginData", "Cache", "Registry", "logs", "launch", ".DS_Store"]);
+const HUB_TOP = new Set(["config.json", "settings.json", "journal.jsonl", "journal.jsonl.1", "journal-audit.jsonl", "journal-audit.jsonl.1", "app-pin.json", "jobs.json", "streams.json", "daemon.lock", "verified-code.json", "hook-seen.json", "hook-setup.json", "push-state.json", "plugins.lock", "hub.sock", "ESTOP", "Versions", "HubUpdate", "Builtin", "Plugins", "PluginData", "Cache", "Registry", "logs", "launch", ".DS_Store"]);
 // What the hub keeps next to its own files (lib/statefile.mjs, lib/instance.mjs): the kept copy of a damaged file (<file>.bad),
 // the write lock (<file>.lock) and the short-lived names around a lock (<lock>.new-<pid>, <lock>.break).
 function hubSideFile(n) {

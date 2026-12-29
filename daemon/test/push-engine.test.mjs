@@ -410,7 +410,7 @@ test("core keys are in the table rules; plugin (and built-in) events come from t
   for (const key of ["died:x", "wf-failed-wf_1", "wf-orphaned-wf_1", "blocker:unity"]) assert.equal(matchRule(rules, key).name, "default", key);
   // the core table knows nothing about plugins: no names and no per-plugin kinds
   assert.ok(!JSON.stringify(DEFAULT_RULES).match(/night|hermes|clickup|runner|"runs"|workflow|blocker/i));
-  assert.ok(DEFAULT_RULES.every((r) => ["sessions", "updates", "problems", "other", "security"].includes(r.kind)));
+  assert.ok(DEFAULT_RULES.every((r) => ["sessions", "finished", "updates", "problems", "other", "security"].includes(r.kind)));
   const own = pluginRules([{ key: "unity-open", label: "Прогоны не запустятся", hold: "evening", cooldownMs: 0 }, { key: "bad key!" }, { key: "job-failed", label: "x".repeat(200) }]);
   assert.deepEqual(own.map((r) => r.name), ["unity-open", "job-failed"]);
   assert.equal(matchRule(own, "unity-open:Game").hold, "evening");

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { parseOutput, splitFrames } from "../lib/output.mjs";
 import { readPluginMeta } from "../lib/meta.mjs";
-import { SECRET, writer, rolloutPath, writeRollout } from "./fixtures/codex/rollouts.mjs";
+import { SECRET, fileRateLimits, writer, rolloutPath, writeRollout } from "./fixtures/codex/rollouts.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const FILE = join(REPO, "plugins/codex-sessions/codex-sessions.mjs");
@@ -266,6 +266,7 @@ test("codex-sessions: frame — working first, externalSessions params only for 
     assert.equal(tab.params.pid, "501");
     assert.equal(tab.params.agent, "codex");
     assert.equal(tab.params.agentName, "Refactor");
+    assert.match(tab.params.agentCwd, /^(?:~|\/Users\/test)\/Projects\//, "the folder: the hub shows its git state");
     assert.match(text, new RegExp(`\\n--Switch to tab \\| effect="session\\.focus ${ID.tab}"`));
     // hosted in cmux: registered (pid 700) but no switch button
     assert.equal(rows[1].params.agentSession, ID.hosted);
@@ -469,5 +470,105 @@ test("codex-sessions: the process — sqlite3 fallback, one frame, refresh from 
     assert.equal(err, "");
   } finally {
     rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+// ---------- the turn (0.2.0) ----------
+
+const MIN = 60_000;
+const RESETS = Date.parse("2026-11-22T14:00:00.000Z");
+const full = fileRateLimits({ primary: { used_percent: 100.0, window_minutes: 300, resets_at: RESETS / 1000 }, secondary: { used_percent: 40.0, window_minutes: 10080, resets_at: RESETS / 1000 + 99_999 } });
+// a turn of `min` minutes from 10:00, then `end(w)`
+function turn(min, end) {
+  const w = writer({ start: "2026-11-22T10:00:00.000Z" });
+  w.meta({ id: ID.tab });
+  w.turnContext({ turn: "t" });
+  w.taskStarted({ turn: "t" });
+  w.wait(min * MIN);
+  end(w);
+  return { st: C.tailState(w.lines), at: w.now() };
+}
+
+test("codex-sessions: tailState — the last turn and the limit it stopped at", () => {
+  const ok = turn(12, (w) => w.taskComplete({ turn: "t" }));
+  assert.equal(ok.st.last.endedMs, ok.at);
+  assert.equal(Math.round((ok.st.last.endedMs - ok.st.last.startedMs) / MIN), 12);
+  assert.deepEqual([ok.st.last.aborted, ok.st.last.answer, ok.st.limit], [false, true, null]);
+  assert.equal(turn(12, (w) => w.turnAborted({ turn: "t" })).st.last.aborted, true);
+  assert.equal(turn(12, () => {}).st.last, null, "still running");
+  // the error itself; the window at 100% gives the time
+  assert.deepEqual(turn(3, (w) => (w.tokenCount({ rateLimits: full }), w.limitError(), w.taskComplete({ turn: "t", answer: false }))).st.limit, { until: RESETS });
+  assert.deepEqual(turn(3, (w) => (w.limitError(), w.taskComplete({ turn: "t", answer: false }))).st.limit, { until: null });
+  // no error record: an unanswered turn with a used-up window
+  assert.deepEqual(turn(3, (w) => (w.tokenCount({ rateLimits: full }), w.taskComplete({ turn: "t", answer: false }))).st.limit, { until: RESETS });
+  // answered at 100%, unanswered below it, a new turn after the limit — not on a limit
+  assert.equal(turn(3, (w) => (w.tokenCount({ rateLimits: full }), w.taskComplete({ turn: "t" }))).st.limit, null);
+  assert.equal(turn(3, (w) => (w.tokenCount({ rateLimits: fileRateLimits({ primary: { used_percent: 99.0, window_minutes: 300, resets_at: 1 } }) }), w.taskComplete({ turn: "t", answer: false }))).st.limit, null);
+  assert.equal(turn(3, (w) => (w.limitError(), w.taskComplete({ turn: "t", answer: false }), w.taskStarted({ turn: "u" }), w.taskComplete({ turn: "u" }))).st.limit, null);
+});
+
+test("codex-sessions: the frame — finished, silent, on a limit and after it; registry parameters; activity= for the shutdown verdict", () => {
+  const hm = (ms) => `${String(new Date(ms).getHours()).padStart(2, "0")}:${String(new Date(ms).getMinutes()).padStart(2, "0")}`;
+  const S = (id, name, o) => ({ id, name, kind: "cli", busy: false, pid: 501, tty: "ttys001", holder: 501, cmux: false, writtenAt: NOW - MIN, ...o });
+  const frame = (sessions, { lang = "en", now = NOW, problems = [], ...opts } = {}) => parseOutput(C.render({ installed: true, sessions, problems }, now, lang, "/h", opts));
+  const row = (p) => p.body.find((i) => i.params.agentSession);
+  const last = { startedMs: NOW - 50 * MIN, endedMs: NOW - 8 * MIN, aborted: false, answer: true };
+
+  const done = frame([S(ID.tab, "a", { last })]);
+  assert.equal(row(done).title, `a — finished at ${hm(NOW - 8 * MIN)} · worked 42 min`);
+  assert.equal(row(done).event, `session-finished:${ID.tab}`);
+  assert.deepEqual([row(done).params.sessionStatus, row(done).params.sessionFinishedAt, row(done).params.sessionTurnMs], ["idle", new Date(NOW - 8 * MIN).toISOString(), String(42 * MIN)]);
+  assert.deepEqual(done.activity, [], "checked, quiet");
+  for (const o of [{ last: { ...last, aborted: true } }, { last: { ...last, startedMs: NOW - 15 * MIN } }, { last: { ...last, endedMs: NOW - 5000 } }]) assert.equal(row(frame([S(ID.tab, "a", o)])).title, "a — idle");
+  assert.equal(row(frame([S(ID.tab, "a", { last })], { now: NOW + 40 * MIN })).event, undefined, "the event lasts half an hour");
+
+  const busy = { busy: true, turnStartedMs: NOW - 30 * MIN };
+  const run = frame([S(ID.tab, "a", busy), S(ID.exec, "x", { ...busy, kind: "exec" })]);
+  assert.deepEqual(run.activity, ["2 Codex sessions are working: a, x"]);
+  assert.equal(row(run).params.sessionTurnAt, new Date(NOW - 30 * MIN).toISOString());
+  assert.equal(run.events.length, 0);
+  assert.deepEqual(frame([S(ID.tab, "a", busy)], { lang: "ru" }).activity, ["1 сессия Codex работает: a"]);
+
+  const silent = S(ID.tab, "a", { ...busy, writtenAt: NOW - 17 * MIN });
+  assert.equal(row(frame([silent])).title, "a — working · 30 min, silent for 17 min");
+  assert.equal(row(frame([silent])).event, `session-silent:${ID.tab}`);
+  assert.equal(row(frame([silent], { wakeAt: NOW - MIN })).event, undefined, "the Mac has just woken up");
+  assert.equal(row(frame([silent, S(ID.sub, "s", { kind: "sub", parent: ID.tab, busy: true, turnStartedMs: NOW - 20 * MIN, writtenAt: NOW - MIN })])).event, undefined, "its subagent writes");
+
+  const lim = S(ID.tab, "a", { limit: { until: RESETS }, last: { ...last, answer: false } });
+  const on = frame([lim]);
+  assert.equal(row(on).title, `a — on the limit until ${hm(RESETS)} · won't continue by itself`);
+  assert.deepEqual([row(on).params.sessionLimitUntil, row(on).params.sessionLimitAuto, on.status, on.header[0].title], [new Date(RESETS).toISOString(), "false", "ok", "Codex: 1 session on the limit"]);
+  const over = frame([lim], { now: RESETS + MIN });
+  assert.equal(row(over).title, "a — the limit has reset, ready to continue");
+  assert.deepEqual([over.status, over.events, over.header[0].title], ["wait", [`session-limit-over:${RESETS / MIN}`], "Codex: limit reset, 1 session stands still"]);
+
+  // can't see everything — no activity= key: "quiet" would be a guess
+  assert.equal(frame([S(ID.tab, "a", {})], { problems: ["ps:timeout"] }).activity, null);
+});
+
+test("codex-sessions: a turn without an end is over when the next one starts; sleep is not work and is remembered", () => {
+  const w = writer({ start: "2026-11-22T10:00:00.000Z" });
+  w.taskStarted({ turn: "a" });
+  w.taskStarted({ turn: "b" });
+  w.taskComplete({ turn: "b" });
+  assert.equal(C.tailState(w.lines).busy, false, "its process was killed in the middle of turn a");
+  const S = (o) => ({ id: ID.tab, name: "a", kind: "cli", busy: false, pid: 501, tty: "t", holder: 501, cmux: false, writtenAt: NOW, ...o });
+  const title = (o, slept) => parseOutput(C.render({ installed: true, sessions: [S(o)], problems: [] }, NOW, "en", "/h", { slept })).body[0].title;
+  const slept = [[NOW - 10 * 60 * MIN, NOW - 60 * MIN]];
+  const last = { startedMs: NOW - 10 * 60 * MIN - 5 * MIN, endedMs: NOW - 59 * MIN, aborted: false, answer: true };
+  assert.match(title({ last }, []), /worked 9 h 06 min$/);
+  assert.equal(title({ last }, slept), "a — idle", "6 minutes of work");
+  assert.equal(title({ busy: true, turnStartedMs: last.startedMs }, slept), "a — working · 1 h 05 min");
+  const root = mkdtempSync(join(tmpdir(), "ah-cxss-"));
+  try {
+    const path = join(root, "slept.json");
+    assert.deepEqual(C.loadSlept(path), []);
+    const list = C.noteSlept(C.noteSlept([], NOW - 30 * 24 * 60 * MIN, NOW - 29 * 24 * 60 * MIN, path), ...slept[0], path);
+    assert.deepEqual(list, slept, "a week is enough");
+    assert.deepEqual(C.loadSlept(path), slept);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

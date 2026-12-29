@@ -262,8 +262,19 @@ test("agentSession= from an untrusted plugin, without a pid or with a bad id is 
     assert.equal(h.core.noteExternal(trusted, { agentSession: "-x", pid: "4242" }).id, null);
     assert.equal(h.core.noteExternal(trusted, { agentSession: "x", pid: String(process.pid) }).id, null, "never the daemon itself");
     assert.deepEqual(h.core.noteExternal(trusted, { agentSession: "x", pid: "4242", agent: "Bad Kind", agentName: "a\u0007b" }), { id: "x", changed: true });
-    assert.deepEqual(h.core.externalSession("X"), { sessionId: "x", pid: 4242, startSec: 5, kind: "external", agent: null, name: "a b", owner: "tr", updatedAt: h.core.externalSession("x").updatedAt });
+    assert.deepEqual(h.core.externalSession("X"), { sessionId: "x", pid: 4242, startSec: 5, kind: "external", agent: null, name: "a b", owner: "tr", status: null, turn: null, limit: null, updatedAt: h.core.externalSession("x").updatedAt });
     assert.equal(h.core.noteExternal(trusted, { agentSession: "x", pid: "4242", agent: "Bad Kind", agentName: "a\u0007b" }).changed, false, "the same line again is no change");
+    // the state, the turn and the limit — the same parameters as on a session= line; anything malformed is dropped
+    const at = "2026-12-29T10:00:00.000Z";
+    const line = { agentSession: "x", pid: "4242", sessionStatus: "idle", sessionFinishedAt: at, sessionTurnMs: "720000", sessionOutcome: "error", sessionLimitUntil: at, sessionLimitAuto: "false" };
+    assert.equal(h.core.noteExternal(trusted, line).changed, true);
+    const e = h.core.externalSession("x");
+    assert.deepEqual([e.status, e.turn, e.limit], ["idle", { startedAt: null, silentSince: null, finishedAt: at, lastMs: 720000, outcome: "error", settling: false, background: false }, { until: at, auto: false, over: false }]);
+    h.core.noteExternal(trusted, { ...line, sessionStatus: "dancing", sessionFinishedAt: "yesterday", sessionLimitUntil: "soon" });
+    const bad = h.core.externalSession("x");
+    assert.deepEqual([bad.status, bad.turn, bad.limit], [null, null, null]);
+    h.core.noteExternal(trusted, { ...line, sessionLimitUntil: "unknown", sessionLimitAuto: "maybe" });
+    assert.deepEqual(h.core.externalSession("x").limit, { until: null, auto: null, over: false });
     assert.equal(h.core.dropExternal("tr", new Set()), true);
     assert.equal(h.core.externalSessions().length, 0);
   } finally {

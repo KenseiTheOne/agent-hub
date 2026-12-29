@@ -213,6 +213,8 @@ export function loadConfig({ env = process.env, overrides = null, tolerant = fal
   cfg.testExtensions = testExtensionsOf(env, home);
   // AGENTHUB_PLUGIN_HOME=<dir> — plugins' HOME (a synthetic ~ for checks). Test mode only.
   cfg.pluginHome = cfg.testMode && env.AGENTHUB_PLUGIN_HOME ? resolve(env.AGENTHUB_PLUGIN_HOME) : null;
+  // AGENTHUB_TEST_BIN_DIR=<dir> — doubles of the agents' CLIs. A test hub runs no others (lib/hook/setup.mjs).
+  cfg.testBinDir = cfg.testMode && env.AGENTHUB_TEST_BIN_DIR ? resolve(env.AGENTHUB_TEST_BIN_DIR) : null;
   cfg.systemLang = systemLangOverride(env);
   return cfg;
 }

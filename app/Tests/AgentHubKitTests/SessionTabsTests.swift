@@ -22,7 +22,7 @@ import Testing
     @Test @MainActor func waitingFirstThenWorkingThenIdleByNameOtherAgentsLast() throws {
         let tabs = try store().sessionTabs
         #expect(tabs.map(\.title) == ["omega", "zeta", "alpha", "beta", "no tab", "lost", "other"])
-        #expect(tabs.last?.note == "Codex" && tabs.last?.status == nil)
+        #expect(tabs.last?.note == "Codex" && tabs.last?.state == nil)
     }
 
     @Test @MainActor func aClickFocusesTheTabOnlyWhenTheHubFoundIt() throws {

@@ -280,6 +280,20 @@ enum DemoSessions {
         list[2].interactive = true
         // one session per terminal: the row shows the terminal, the buttons follow what it supports
         let all = ["focus", "read-screen", "send-text", "send-esc", "launch"]
+        // the turn and the limit: working for a while, finished, silent, on a limit, after it
+        let iso = { (min: Double) in ISO8601DateFormatter().string(from: Date().addingTimeInterval(min * 60)) }
+        list[1].turn = SessionTurn(startedAt: iso(-42))
+        list[2].turn = SessionTurn(finishedAt: iso(-9), lastMs: 38 * 60_000)
+        list[1].git = SessionGit(branch: "main", dirty: 3, ahead: 2, behind: 0, upstream: true, tag: "v1.4.0", sinceTag: 2)
+        list[2].git = SessionGit(branch: "main", dirty: 0, ahead: 0, behind: 0, upstream: true)
+        func more(_ n: Int, _ name: String, _ status: String, turn: SessionTurn? = nil, limit: SessionLimit? = nil) {
+            var s = SessionInfo(sessionId: "00000000-0000-4000-8000-00000000e10\(n)", status: status, name: name, cwd: "~/Projects/Demo/\(n)", effort: "high")
+            (s.turn, s.limit, s.interactive) = (turn, limit, true)
+            list.append(s)
+        }
+        more(1, tr("Демо — сборка", "Demo — build"), "busy", turn: SessionTurn(startedAt: iso(-55), silentSince: iso(-17)))
+        more(2, tr("Демо — ночная", "Demo — nightly"), "idle", limit: SessionLimit(until: iso(95), auto: true))
+        more(3, tr("Демо — сайт", "Demo — site"), "idle", limit: SessionLimit(until: iso(-20), auto: false, over: true))
         list[0].terminalInfo = SessionTerminal(adapter: "cmux", label: "cmux", capabilities: all, via: "bridge")
         list[1].terminalInfo = SessionTerminal(adapter: "iterm2", label: "iTerm2", capabilities: ["focus", "launch"])
         list[2].terminalInfo = SessionTerminal(adapter: "tmux", label: "tmux", capabilities: all)

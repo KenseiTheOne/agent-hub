@@ -5,7 +5,8 @@ import Foundation
 public enum NotificationsText {
     public static func kindTitle(_ kind: String) -> String {
         switch kind {
-        case "sessions": return tr("Сессии ждут ответа", "Sessions waiting for you")
+        case "sessions": return tr("Сессии ждут вас", "Sessions waiting for you")
+        case "finished": return tr("Сессия закончила долгую работу", "A session finished a long turn")
         case "updates": return tr("Обновления хаба и плагинов", "Hub and plugin updates")
         case "problems": return tr("Сбои и предупреждения плагинов", "Plugin failures and warnings")
         default: return tr("Прочее от плагинов", "Everything else from plugins")
@@ -14,8 +15,10 @@ public enum NotificationsText {
 
     public static func kindDetail(_ kind: String) -> String {
         switch kind {
-        case "sessions": return tr("Сессия ждёт ответа или разрешения; ответы из хаба приостановлены лимитом одобрений",
-                                   "A session needs an answer or a permission; hub replies paused by the approval limit")
+        case "sessions": return tr("Сессия ждёт ответа или разрешения, давно молчит или стоит после сброса лимита; ответы из хаба приостановлены лимитом одобрений",
+                                   "A session needs an answer or a permission, has gone silent or stands still after its limit has reset; hub replies paused by the approval limit")
+        case "finished": return tr("Ход длился 10 минут или больше и закончился; остановка на ошибке API — уже после минуты работы",
+                                   "A turn took 10 minutes or more and is over; one that stopped on an API error counts after a minute")
         case "updates": return tr("Новая версия, собрана и ждёт перезапуска, установлена, не удалась; свой плагин обновлён из папки",
                                   "A new version, built and waiting for a restart, installed, failed; an own plugin updated from its folder")
         case "problems": return tr("Плагин не может прочитать данные или перестал работать, сервис не принял токен, квота",

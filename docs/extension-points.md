@@ -44,6 +44,7 @@ written to the journal.
 - Other test variables: `AGENTHUB_BUILTIN_PLUGINS` (instead of `<repo>/plugins` and the copy), `AGENTHUB_CLAUDE_HOME`
   (instead of `~/.claude`), `AGENTHUB_SERVICES=none|a,b` (which services start), `AGENTHUB_TEST_EXEC_LOG=<file>`
   (`ctx.exec` runs no programs, but writes `{file,args}` as a JSON line to the file and returns `code: 0`),
+  `AGENTHUB_TEST_BIN_DIR` (doubles of `claude`, `codex` and other programs the built-in plugins and "Connect the hook" run),
   `AGENTHUB_PLUGIN_HOME` (the plugins' HOME — a synthetic `~`; only works together with `AGENTHUB_HOME`).
 - `config.json` is merged over the defaults (`daemon/lib/config.mjs`, `DEFAULTS`). Keys:
   `requirements.app`, `requirements.claudeCode`, `requirements.codex`, `peer.*`, `claudeHome`, `codexHome`, `builtinPluginsDir`, `plugins.*`,
@@ -71,7 +72,7 @@ The same for primitives, routes and services. The object is frozen.
 | `facts` | core facts for verifying arguments (below) |
 | `sessions` | the session registry (below) |
 | `emit(event)` | an event on the bus: `{type, ...}`; `type` is `[\w.:-]{1,64}`, for your own events — prefixed with the extension (`push.sent`, `bridge.connected`). `id`, `ts`, `source` are added. Goes to `ctx.on` subscribers and to SSE `GET /events`. Metadata only. |
-| `on(type, fn)`, `off(type, fn)` | bus subscription; `type = "event"` — all events. The internal core events go only to `on("<type>")` subscribers, not to SSE or `on("event")`: `app.peer` (`{connected, pid, startSec, path, alive?, count}` — an app-class connection opened or closed; `alive` — whether the process is alive, `count` — how many app connections remain) and `plugins.running` (`{}` — a scan started or stopped plugins; look again at `pluginEnvWanted`) |
+| `on(type, fn)`, `off(type, fn)` | bus subscription; `type = "event"` — all events. The internal core events go only to `on("<type>")` subscribers, not to SSE or `on("event")`: `app.peer` (`{connected, pid, startSec, path, alive?, count}` — an app-class connection opened or closed; `alive` — whether the process is alive, `count` — how many app connections remain) and `plugins.running` (`{}` — a scan started or stopped plugins; look again at `pluginEnvWanted`) and `hook.seen` (`{agent, event, source}` — a verified hook event came; metadata only) |
 | `estop()` | `true` if the hub is paused (the `ESTOP` file exists; in the UI — "Pause hub"). Setting and lifting the pause restarts plugins (contract 3: `AGENTHUB_PAUSED`, `AGENTHUB_REFRESH_REASON=Paused\|Resumed`) |
 | `lang()`, `t(key, params)` | the effective hub language (`ru` \| `en`, set in `<home>/settings.json`, [`api.md`](api.md)) and a core message in it (`daemon/lib/i18n.mjs`) |
 | `settings.get(key)` | a shell setting from `<home>/settings.json`, read-only: `lang`, `checkPluginUpdates` (the plugins service — background update check), `checkHubUpdates` (the hub-update service), `launchAtLogin` (the app service — "Launch at login"), `builtinOff` (the ids of built-in plugins turned off; the core itself does not run them — below, "Held plugins"). Only app writes them (`PUT /settings/*`); a change emits `settings.changed` with that key |
@@ -98,7 +99,7 @@ The same for primitives, routes and services. The object is frozen.
 | `plugin(id)` | the plugin's internal state or `null` |
 | `offer(id)` | a plugin offer (`{id, pluginId, kind, primitive?, args?, action?, level, label}`) |
 | `session(sessionId)`, `sessionByPid(pid)`, `sessions()` | session registry records (signature-verified only) |
-| `externalSession(id)`, `externalSessions()` | non-Claude agent sessions (`kind: "external"`, from trusted plugins' `agentSession=` lines): `{sessionId, pid, startSec, kind, agent, name, owner, updatedAt}`; a record whose process ended or whose pid was reused is dropped on lookup. Only `session.focus` takes them; a primitive that works on Claude Code sessions only refuses them with `external-session` |
+| `externalSession(id)`, `externalSessions()` | non-Claude agent sessions (`kind: "external"`, from trusted plugins' `agentSession=` lines): `{sessionId, pid, startSec, kind, agent, name, owner, cwd?, updatedAt}`; a record whose process ended or whose pid was reused is dropped on lookup. Only `session.focus` takes them; a primitive that works on Claude Code sessions only refuses them with `external-session` |
 | `appConnections()` | live `app`-class connections: `[{pid, startSec, path}]` (the app service — app supervision) |
 | `stopping()` | `true` if the daemon is stopping (`POST /shutdown`, SIGTERM): closed connections are not a crash |
 | `runningActions()` | plugin actions running right now (`POST /actions/:id` → the action command): `[{action, plugin, title, since}]`, plus background jobs as `{…, job, background: true}`; start — the `action.started {action, plugin, actionId}` event, end — `action` (a job: `job.started` / `job.exited`). The idle service shows them as a line "<plugin>: running "…"" |
@@ -118,6 +119,9 @@ ID `Q6L2SF6YDW`). The cmux shim and a planted `~/.claude/sessions/<pid>.json` wi
 - `unregister(sessionId, source)` — drop a source; the record is deleted when no sources remain.
 - `get(id)`, `list()`, `waitingCount()` (sessions with `status: "waiting"`).
 - `external(id)`, `externalList()` — non-Claude agent sessions (see `facts.externalSession`); not part of `get`/`list`.
+  `externalEntries()` — the same as they stand, without checking the processes (safe in a listener of `sessions.external`).
+- `publish("claude" | "external")` — send that list again (`sessions`, `sessions.external`): for a service whose own fields
+  in it changed (`git`).
 - A registry change → the `sessions` event on the bus.
 - `interactive: true` is set by stage 6 on `SessionStart` from the hook; only such sessions can receive `allow`.
 
@@ -239,7 +243,10 @@ export async function stop(ctx) { ... }      // remove subscriptions and timers;
   [`api.md`](api.md), section "App supervision"), `actions` (the cmux bridge, `bridge.online`/`bridge.channel`, the
   bridge state in `/state.bridge`), `hook`, `sessions` (contract 3: session registry → `Cache/claude-sessions.json`, the
   `AGENTHUB_CLAUDE_SESSIONS_FILE` variable for trusted plugins; metadata only, at most once every 2 s;
-  `services.sessions.enabled: false` turns it off), `oauth` (OAuth 2.1 connections to external services and calls to
+  `services.sessions.enabled: false` turns it off), `git` (`sessions[].git` and `externalSessions[].git`: branch, changed
+  files, unpushed commits, the last tag, sessions in the same working tree; git runs sandboxed and never on the network;
+  the `sessions.git` fact, asked by the core for every session list; `services.git.enabled: false`, `intervalMs`;
+  [`api.md`](api.md)), `oauth` (OAuth 2.1 connections to external services and calls to
   their MCP on behalf of trusted plugins — which ones is declared by the plugins themselves with the
   `<agenthub.connection>` tag, below; [`api.md`](api.md) "Connections"; network — only the hosts of a declared connection
   and a temporary code receiver on 127.0.0.1; tokens — only in the keychain via `secrets.store`; in test mode — the
@@ -913,11 +920,13 @@ unescaped. Parameters:
 | `action=<id>` | an action from `<agenthub.action>`; `arg=<value>` — the argument of a parameterized action |
 | `href=<url>` | the same as `effect="open.url <url>"` |
 | `event=<key>` | an event for push: the core sends `event.raised` when the key appears and `event.cleared` when it disappears (the bus key is `<pluginId>:<key>`). `event.raised` carries `title` — the sanitized text of the first row with that key (≤ 120 graphemes) when it has one. Subscribed plugins get it on stdin (`<agenthub.subscribe>`, below) |
-| `agentSession=<id> pid=<pid>` (+ `agent=<kind>`, `agentName="…"`) | another agent's session (within contract 3): only from builtin, official and own (and the test tier) — otherwise ignored with a warning. `<id>` — `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; the process must exist, its start time is recorded; no signature check. The core keeps it apart from the Claude registry (`/state.externalSessions`, the `sessions.external` event); the entry goes when the line disappears, the process ends or the plugin is removed; an id is held by the first plugin while its process lives. Only `session.focus` works for it (the terminal layer's `locate()` by the pid); `session.interrupt`/`session.stop` → `facts:external-session`, `/terminal/*` → `terminal:external-session` |
+| `agentSession=<id> pid=<pid>` (+ `agent=<kind>`, `agentName="…"`, `agentCwd="…"`) | another agent's session (within contract 3): only from builtin, official and own (and the test tier) — otherwise ignored with a warning. `agentCwd` — the agent's working folder, absolute or `~/…` (up to 1024 characters, one line; anything else is dropped, the session stays): the hub shows its git state and which sessions share it (`externalSessions[].git`, [`api.md`](api.md)); a hub without the `git` service ignores it. `<id>` — `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; the process must exist, its start time is recorded; no signature check. The core keeps it apart from the Claude registry (`/state.externalSessions`, the `sessions.external` event); the entry goes when the line disappears, the process ends or the plugin is removed; an id is held by the first plugin while its process lives. Only `session.focus` works for it (the terminal layer's `locate()` by the pid); `session.interrupt`/`session.stop` → `facts:external-session`, `/terminal/*` → `terminal:external-session` |
 | `session=<sessionId> pid=<pid>` | a line about a Claude Code session: the core verifies the pid signature and writes `session: {id, pid, verified, label?}` into the item (`verified: false` → `label` in the hub language: «подпись не подтверждена», «подпись не проверить: Claude Code обновился»); verified ones go to the registry, but only from builtin, official and own (community and local do not change the session registry) |
-| `sessionStatus=busy\|waiting\|idle`, `waitingFor=…`, `sessionName=…`, `sessionCwd=…`, `surfaceId=…`, `workspaceId=…` | session data for the registry |
+| `sessionStatus=busy\|waiting\|idle`, `waitingFor=…`, `sessionName=…`, `sessionCwd=…`, `sessionWorkCwd=…` (hub 0.1.22+: the folder it works in now, when it left the one it was started in), `surfaceId=…`, `workspaceId=…` | session data for the registry |
 | `sessionEffort=low\|medium\|high\|xhigh\|max`, `sessionUltracode=true\|false` | the effort of the last turn and ⚡ultracode (claude-sessions — from metadata fields of the transcript tail); an unknown value is dropped; in `/state.sessions[].effort`/`ultracode` |
 | `sessionModel="…"`, `sessionModelSource=turn\|command`, `sessionEffortSource=turn\|command`, `sessionAt=<ISO 8601>` | contract 3: the session model (an id from a turn record or a name from `/model` output; letters, digits, space and `._:()[]/+-`, up to 64), where the model and effort came from (the last turn or a `/model`, `/effort` command after it — the command wins) and the time of the transcript record they came from; unknown values are dropped; in `/state.sessions[].model`/`modelSource`/`effortSource`/`metaAt` and in `Cache/claude-sessions.json`. Only trusted plugins write to the registry |
+| `sessionTurnAt=<ISO 8601>`, `sessionSilentSince=<ISO 8601>`, `sessionFinishedAt=<ISO 8601>`, `sessionTurnMs=<ms>`, `sessionOutcome=error`, `sessionSettling=true`, `sessionBackground=true` | the session's turn (hub 0.1.22+, within contract 3), on a `session=` or an `agentSession=` line: the running turn began; a working session has been silent since; the last long turn ended and how long it worked; it stopped on an API error; it has just stopped (whether it is finished is known in a moment); the turn is over but background work goes on (work for the shutdown verdict). In `/state` — `turn`. Send only what a row should say: the core has no thresholds of its own. An `agentSession=` line may also carry `sessionStatus=` |
+| `sessionLimitUntil=<ISO 8601>\|unknown`, `sessionLimitAuto=true\|false`, `sessionLimitOver=true` | the session stands on a usage limit (hub 0.1.22+, within contract 3): when it resets and whether the session continues by itself then; no `sessionLimitAuto=` — not known; `sessionLimitOver=true` — it has reset and the session still stands. In `/state` — `limit`. A Claude Code session with `true` counts as "needs the Mac on" in the shutdown verdict |
 | `bash=`, `shell=`, `terminal=`, `paramN=` | **forbidden**: dropped, with a warning in the journal |
 | `stat="<caption>"`, `note="…"` | a number card on the plugin page: the line title is the value ("04:30"), `stat` the caption, `note` a line under it (`color=` — its color); consecutive ones form a row |
 | `gauge=<0…100>`, `gaugeLabel="…"` | in the body — a card with a fill bar (`note` on the right, children are lines under the bar); in the first header line — a ring on the plugin page (`gaugeLabel` — the caption under the number) |
@@ -1036,7 +1045,7 @@ thousands separator); lists are comma-separated, text lists `¦`-separated.
 
 **Other additions within contract 3 (hub 0.1.3).** All optional, ignored by an older hub: title escapes (`\|`);
 action attributes `input=`, `inputPattern=`, `net="none"`, `background="true"`; community actions and `kind="plugin"` push rules;
-`<agenthub.subscribe>`; `<agenthub.connection type="http">`; `<agenthub.watch recursive="true">`; `agentSession=` lines;
+`<agenthub.subscribe>`; `<agenthub.connection type="http">`; `<agenthub.watch recursive="true">`; `agentSession=` lines (`agentCwd=` on them later, ignored by an older hub);
 `until=`, `font=mono`, `max=`, `sparkMax=`; `lang` in any BCP-47 tag and `AGENTHUB_LOCALE`; `actionResult.arg`,
 `{"type":"jobExit"}`, `{"type":"stopping"}`; `event.raised.title`; banner buttons and click target (`push.notify`
 `actions`, `href`); `writes=` on `<agenthub.connection>` (write tools never served from the cache); `macOnly="true"` on

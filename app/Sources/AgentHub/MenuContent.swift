@@ -363,7 +363,7 @@ struct PopoverView: View {
             Task { await store.perform(id: req.primitive, args: req.args, label: FocusText.action) }
         } label: {
             HStack(spacing: 8) {
-                SessionGlyph(status: t.status, question: t.question, size: 13)
+                SessionGlyph(state: t.state, question: t.question, size: 13)
                 Text(t.title).font(titleFont).lineLimit(1).truncationMode(.tail).reportsTruncation(t.title, font: titleFont)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(t.note).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).fixedSize()

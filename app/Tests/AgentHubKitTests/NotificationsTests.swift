@@ -57,7 +57,7 @@ import Testing
     @Test func textsRuEn() {
         L10n.shared.lang = .ru
         // contract 2: the core has only generic kinds; everything plugin-specific is plugin toggles from the daemon
-        #expect(NotificationsInfo.kinds.map(NotificationsText.kindTitle) == ["Сессии ждут ответа", "Обновления хаба и плагинов", "Сбои и предупреждения плагинов", "Прочее от плагинов"])
+        #expect(NotificationsInfo.kinds.map(NotificationsText.kindTitle) == ["Сессии ждут вас", "Сессия закончила долгую работу", "Обновления хаба и плагинов", "Сбои и предупреждения плагинов", "Прочее от плагинов"])
         #expect(NotificationsText.pluginsHeader == "По плагинам")
         #expect(NotificationsText.pluginDetail(.init(id: "a", title: "A", labels: ["Один", "Два", "Три", "Четыре", "Пять"])) == "Один; Два; Три; Четыре и ещё 1")
         #expect(NotificationsText.pluginDetail(.init(id: "a", title: "A")) == "Свои уведомления плагина")
@@ -68,7 +68,7 @@ import Testing
         #expect(NotificationsText.quietSource(.init(from: "settings")) == nil)
         #expect(NotificationsText.error("args:quiet:empty")?.contains("совпадают") == true)
         L10n.shared.lang = .en
-        #expect(NotificationsInfo.kinds.map(NotificationsText.kindTitle) == ["Sessions waiting for you", "Hub and plugin updates", "Plugin failures and warnings", "Everything else from plugins"])
+        #expect(NotificationsInfo.kinds.map(NotificationsText.kindTitle) == ["Sessions waiting for you", "A session finished a long turn", "Hub and plugin updates", "Plugin failures and warnings", "Everything else from plugins"])
         #expect(NotificationsText.pluginsHeader == "By plugin")
         #expect(NotificationsText.pluginLegacyNote.contains("earlier notification setting"))
         #expect(NotificationsText.securityTitle(.init(key: "hub-update-tag-moved")) == "Agent Hub release tag moved — possible substitution")

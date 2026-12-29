@@ -229,6 +229,9 @@ extension HubStore {
             // external extensions (G4): a file appeared, changed or went, an approval or a revocation
             if type == "extensions.changed", let e = data["extensions"], let raw = try? JSONEncoder().encode(e),
                let info = try? JSONDecoder().decode(ExtensionsInfo.self, from: raw) { state?.extensions = info }
+            // the hook is being connected or disconnected, that ended, or the first event came (HookSetup.swift)
+            if type == "hook.setup", let h = data["hookSetup"], let raw = try? JSONEncoder().encode(h),
+               let info = try? JSONDecoder().decode(HookSetupInfo.self, from: raw) { state?.hookSetup = info }
             // a registry's key in config.json stopped matching the accepted one, was accepted or was put back
             if type == "plugins.registry-keys", let list = RegistryKeyChange.list(from: data["changed"]) { state?.registryKeys = list }
             if type.hasPrefix("plugins."), managerVisible { Task { [weak self] in await self?.loadRegistry() } }

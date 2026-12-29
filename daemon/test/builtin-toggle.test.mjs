@@ -186,7 +186,7 @@ echo 'Сессии | status=unknown why="no sessions directory"'
     await waitFor(() => !h.core.snapshot().idle?.items.some((i) => i.kind === "unknown"));
     const v = h.core.snapshot().idle;
     assert.equal(v.verdict, "quiet");
-    assert.ok(v.checked.includes("Сессии"));
+    assert.ok(!v.checked.includes("Сессии"), "nobody looked at the sessions — not \"checked\"");
   } finally {
     await h.stop();
     cleanup(plugins);

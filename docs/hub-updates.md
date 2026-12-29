@@ -432,7 +432,7 @@ takes releases only.
      gets SIGTERM — supervision will no longer bring it up, `bootstrap`, wait for `/health` (15 s),
      `open -g Versions/<label>/AgentHub.app`;
    - result: where it is installed, how to update, the CLI path, how to uninstall; **the Claude Code hook** — the
-     installer does not touch `~/.claude` and prints `claude --plugin-dir "<home>/Versions/current/src/claude-plugin"`
+     installer does not touch `~/.claude`; it names the "Connect" button of the app and prints `claude --plugin-dir "<home>/Versions/current/src/claude-plugin"`
      (per session; the path is in the installation's `peer.hookPaths`) and a pointer to the permanent installation
      through a marketplace ([`claude-plugin/README.md`](../claude-plugin/README.md)).
    - **the awake question** (a Mac with a lid only, after the hub is up and before the result): "Allow keeping the Mac

@@ -459,6 +459,9 @@ export class Core {
   async handleHook(body, peerInfo, { signal = null } = {}) {
     const event = typeof body?.hook_event_name === "string" ? body.hook_event_name.slice(0, 64) : null;
     this.hookSeen.note();
+    // internal (not SSE): which agent was heard from — the hook-setup service (lib/hook/setup.mjs)
+    const source = typeof body?.source === "string" ? body.source.slice(0, 32) : null;
+    this.bus.emit("hook.seen", { type: "hook.seen", event, source, agent: peerInfo?.agent ?? (Number.isInteger(peerInfo?.claudePid) ? "claude" : null) });
     let answer = {};
     let handled = false;
     // While the hub is paused, only requests the hub answers go without handlers (PermissionRequest and others):

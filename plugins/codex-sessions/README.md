@@ -1,6 +1,6 @@
 # codex-sessions
 
-Built-in Agent Hub plugin (`streamable`, file `codex-sessions.mjs`, 0.1.0, contract 3): live Codex CLI sessions — which
+Built-in Agent Hub plugin (`streamable`, file `codex-sessions.mjs`, 0.2.0, contract 3): live Codex CLI sessions — which
 are working, which are idle, their folder, model and effort — and a "Switch to tab" button. Read-only, no network. It
 never starts Codex, its background server (`codex app-server`) or `codex agents` (that command starts the server).
 
@@ -29,6 +29,15 @@ and `turn_context` (the top-level `model`, `effort`, else `collaboration_mode.se
 `task_started` without a later `task_complete` or `turn_aborted` with the same `turn_id` means a turn is running; the
 row shows how long. Quotes inside text are escaped in JSON, so text can't fake a field. "Waiting for approval" is not
 written to files and is not shown (the background server knows it, but only over WebSocket on its control socket).
+
+**Finished, silent, on a limit (0.2.0).** The same thresholds as in `claude-sessions`. The turn's start and end come from the
+rollout, so between runs the plugin remembers only when the Mac slept (`slept.json`, times only): that is not
+work. A limit: the turn ended on an `error` with `usage_limit_exceeded`, or without a
+last message while a `rate_limits` window of the last `token_count` is at 100%; its `resets_at` is the time. Codex does not
+continue by itself, so after the reset the row says it can be continued (`status=wait`). These records were not seen on a real
+limit yet: the shapes come from Codex's own type names and the `token_count` lines of real rollouts. `activity=` in the header
+names the working sessions (background runs too) for the "can I shut down" verdict; the frame is repeated every minute while
+someone works, and the key is left out when something could not be read.
 
 **Effort.** The last turn's effort → the thread record's `reasoning_effort` → the top-level `model_reasoning_effort` in
 `~/.codex/config.toml` → `default_reasoning_level` of the model in `~/.codex/models_cache.json`. The row says which one

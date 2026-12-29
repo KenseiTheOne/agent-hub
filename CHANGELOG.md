@@ -4,6 +4,36 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.22 — 2026-12-29
+
+### Added
+
+- **A session says how it is doing.** Its row shows how long the current turn has been running, when a long one finished
+  and how long it took ("finished at 14:05 · worked 42 min"), that a turn stopped on an API error, or that background work
+  is still going. A working session that has written nothing for 15 minutes is marked as silent. A notification comes when a
+  turn of 10 minutes or more is over (its own switch in Settings → Notifications) and when a session goes silent. For
+  Claude Code and Codex.
+- **Sessions standing on a usage limit.** The row says until when, and whether Claude Code will continue by itself. When
+  the limit has reset and the session still stands, it asks for you: orange, with one notification for all sessions of that
+  limit. "Can I shut down" knows about a session that is about to continue by itself.
+- **Connect the hook with a button.** The hub shows the commands and the files they change, and after your confirmation
+  runs Claude Code's or Codex's own plugin commands. Disconnect is in Settings → Hub service; the command to copy stays.
+- **Git next to a session:** the branch, how many files are uncommitted, how many commits are not pushed, and a mark when two
+  sessions work in the same folder. Read-only and without the network; Desktop, Documents, Downloads and iCloud are not
+  looked into.
+- **Who spends** on the Claude Code spend page: the sessions that used most of the current 5-hour or weekly window, their
+  share of this Mac's spend at API prices, and how much of it went to subagents. Kept on this Mac only.
+
+### Changed
+
+- A session's row shows the folder it works in now, not the one it was started in.
+- The hub asks for the quota also while only the spend plugin is on: the start of the limit window comes from there.
+
+### Fixed
+
+- "Can I shut down" didn't notice a working Codex session.
+- With the sessions plugin turned off, "Can I shut down" still listed sessions as checked.
+
 ## 0.1.21 — 2026-12-28
 
 ### Fixed

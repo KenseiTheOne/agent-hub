@@ -16,8 +16,8 @@
 //   checked: [names of sources that are all fine] — "Also checked: …"
 //
 // Sources: Claude Code sessions (working — busy; waiting for an answer — PermissionRequest cards and sessions in waiting —
-// waiting; "Sessions" in "checked" only if the claude-sessions plugin is alive and has sent a frame, otherwise an
-// unknown line "don't know about sessions"), plugins with activity= (busy) and needsOn= (needs-on), installing and building a hub
+// waiting; standing on a usage limit with automatic continue on — needs-on; "Sessions" in "checked" only if the claude-sessions
+// plugin is on, alive and has sent a frame; on, but silent or failed — an unknown line "don't know about sessions"; off — neither), plugins with activity= (busy) and needsOn= (needs-on), installing and building a hub
 // update, installing and updating plugins, plugin actions still running.
 // A session waiting for an answer (a question, a PermissionRequest permission dialog, status=waiting) does nothing by itself: the claude
 // process is stopped at the question. Sleep does not affect it — after waking the question is in the same place. Shutting down closes
@@ -129,6 +129,9 @@ export function askingWorks(s, subagentCard) {
   return s?.status === "waiting" && typeof s.waitingFor === "string" && /^worker request$/i.test(s.waitingFor.trim());
 }
 
+// Work goes on in the session: a turn, or what a finished turn left behind (subagents, a background shell).
+const works = (s) => s.status === "busy" || s.turn?.background === true;
+
 // → { verdict, items, checked, nextAt }
 //   sessions    — the core session registry ([{sessionId, status, name, cwd}])
 //   cards       — waiting hook cards ([{sessionId, subagent?}]) or null (no hook service)
@@ -174,22 +177,32 @@ export function computeIdle({ lang = "ru", sessions = [], cards = null, plugins 
     seen.add(s.sessionId);
     (askingWorks(s, false) ? asking : waiting).push(sessionName(s));
   }
-  const busySessions = sessions.filter((s) => s.status === "busy" && !seen.has(s.sessionId)).map(sessionName);
+  const busySessions = sessions.filter((s) => works(s) && !seen.has(s.sessionId)).map(sessionName);
   const waitingLine = waiting.length ? { source: "sessions", kind: "waiting", text: t(lang, "idle.sessions.waiting", { n: waiting.length, names: names(waiting, lang) }), target: "sessions" } : null;
   if (busySessions.length) items.push({ source: "sessions", kind: "busy", text: t(lang, "idle.sessions.busy", { n: busySessions.length, names: names(busySessions, lang) }), target: "sessions" });
   if (asking.length) items.push({ source: "sessions", kind: "busy", text: t(lang, "idle.sessions.busy-asking", { n: asking.length, names: names(asking, lang) }), target: "sessions" });
-  // the sessions source: the claude-sessions plugin (if present) is alive and has sent a frame — otherwise the hub knows nothing about sessions
-  // Two "don't know" cases: no frame or the plugin itself fails (exit ≠ 0, timeout) — "did not answer"; there is a frame, but the plugin
+  // stopped at a usage limit and set to continue by itself: nothing runs now, but the computer is needed when the limit resets
+  const resuming = sessions.filter((s) => s.limit?.auto === true && s.limit.over !== true && !works(s) && !seen.has(s.sessionId));
+  const needs = [];
+  if (resuming.length) {
+    // it stays through the reset until the session goes on or its plugin gives it up (limit.over)
+    const times = resuming.map((s) => Date.parse(s.limit.until)).filter(Number.isFinite);
+    const first = times.length ? Math.min(...times) : null;
+    needs.push({ source: "sessions", kind: "needs-on", text: t(lang, "idle.sessions.resuming", { n: resuming.length, names: names(resuming.map(sessionName), lang), at: first === null ? null : hhmm(first), date: first !== null && Math.abs(first - now) > 12 * 3_600_000 ? new Date(first) : null }), target: "sessions", trusted: true });
+  }
+  // the sessions source: the claude-sessions plugin is alive and has sent a frame — otherwise the hub knows nothing about sessions
+  // (the plugin is off, or held because there is no Claude Code: the person's own choice — no "don't know" line that would stay
+  // forever, but nobody looked at the sessions either, so "Sessions" is not "checked"). With the plugin on there are two
+  // "don't know" cases: no frame or the plugin itself fails (exit ≠ 0, timeout) — "did not answer"; there is a frame, but the plugin
   // reported status=unknown/error with its own reason ("claude not found…") — show that reason.
   const sp = plugins.find((p) => p.id === SESSIONS_PLUGIN);
   const spSilent = sp && (!Number.isFinite(sp.lastRunAt) || pluginBroken(sp));
   const spUnsure = sp && !spSilent && (sp.status === "error" || sp.status === "unknown");
   if (spSilent) items.push({ source: "sessions", kind: "unknown", text: t(lang, "idle.sessions.unknown"), target: `plugin:${SESSIONS_PLUGIN}` });
   else if (spUnsure) items.push({ source: "sessions", kind: "unknown", text: t(lang, "idle.sessions.unsure", { why: whyText(sp.why, lang) }), target: `plugin:${SESSIONS_PLUGIN}` });
-  else if (!waiting.length && !busySessions.length && !asking.length) checked.push(t(lang, "idle.src.sessions"));
+  else if (sp && !waiting.length && !busySessions.length && !asking.length && !resuming.length) checked.push(t(lang, "idle.src.sessions"));
 
   // plugins: activity= is work; needsOn= is collected separately and goes at the end; a failure or silence gets its own line
-  const needs = [];
   const unknown = [];
   for (const p of plugins) {
     const act = Array.isArray(p.activity) ? p.activity : null;

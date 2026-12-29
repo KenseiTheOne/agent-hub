@@ -35,8 +35,32 @@ string), subagents (sidechain) and message text do not count as commands; only t
 record. The session line carries `sessionModel="…"`, `sessionModelSource=turn|command`, `sessionEffortSource=turn|command` and
 `sessionAt=<time of the newest of these records>`; the core puts them into the session registry, and the `sessions`
 service writes them to `Cache/claude-sessions.json` for trusted plugins (`AGENTHUB_CLAUDE_SESSIONS_FILE`). The result
-cache is version 2 (with the model); a version 1 cache is still read, and the model is found by the next tail read.
+cache is version 2 (with the model, the folder and the turn's end); a version 1 cache and entries without these fields are still
+read, and what they lack is found by the next tail read.
 Session details show "Model: …" and "Effort: … (from the last turn | from the /effort command)".
+
+**The turn (0.6.0).** `trackTurns` follows sessions a human drives (`claude -p` and the SDK have their own runner):
+
+- *how long* — from the moment the status became `busy`, without the time spent waiting for the human and the time the Mac slept; a turn
+  saved before the plugin was down for more than 2 min is not continued;
+- *finished* — idle for 20 s after a turn that worked 10 min or more: "finished at 14:05 · worked 42 min",
+  `event=session-finished:<sessionId>` for 30 min, the row for 12 h or until the next turn. An API error at the end
+  ("stopped on an API error") counts after a minute; a turn interrupted with Esc does not count. While the session's
+  subagents work (their files changed within a minute), the turn is not finished: "turn over, background work is running". A
+  background shell is different — a dev server may run for days: `claude agents` keeps calling such a session `busy`, its
+  session file says `shell`, and the turn is finished at once;
+- *silent* — `busy`, but neither the transcript nor the subagents' files changed for 15 min: `event=session-silent:<sessionId>`.
+  A gap of more than a minute between polls means the Mac slept, and silence is counted anew.
+
+The thresholds come from 45 days of one user's transcripts: 16% of turns are longer than 10 min; a pause over 15 min that is not a
+question to the human happens less than once a day.
+
+**The limit (0.6.0).** The transcript's last record is an API error with `apiError: "usage_limit_reached"` (or
+`model_requires_usage_credits`); `quotaLimits.resetsAt` gives the time. Whether the session goes on by itself is what Claude
+Code itself wrote next to it (a `system`/`informational` line: "set to continue automatically at …" or "will not resume on its
+own"); no line — not known, and the row does not promise anything. Any later answer, prompt or `/model` switch ends it. After the
+reset (for one that continues by itself — 10 min after it or after the Mac woke up) the row says "the limit has reset, ready to continue", `status=wait`,
+`event=session-limit-over:<minute of the reset>` — one event for all sessions of that limit; forgotten after 12 h.
 
 **Where the name comes from (contract 3).** Next to `sessionName="…"` the plugin prints
 `sessionNameSource=<nameSource>` from `~/.claude/sessions/<pid>.json` (`derived` — from the folder and branch,
