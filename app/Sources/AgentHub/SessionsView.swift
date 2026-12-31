@@ -180,7 +180,7 @@ struct ExternalSessionRow: View {
 }
 
 /// A session's state as a glyph — the same in the panel's rows and in the popover list. Colour means "look here": orange —
-/// needs the human (waiting, silent, stands after the limit has reset, stopped on an error), green — works; the rest is grey.
+/// needs the human (waiting, silent, stands after the limit has reset, stopped on an error), green — works, blue — has an answer nobody has read; the rest is grey.
 struct SessionGlyph: View {
     let state: SessionState?
     var question = false
@@ -194,6 +194,7 @@ struct SessionGlyph: View {
         case .limitOver: disc(HubStatus.wait.color, "hourglass")
         case .failed: disc(HubStatus.wait.color, "exclamationmark")
         case .limited: disc(.gray, "hourglass")
+        case .finished(_, _, unseen: true): disc(.blue, "checkmark")
         case .finished: disc(.gray, "checkmark")
         case .idle, .settling, .unknown, nil: disc(.gray, "minus")
         }
@@ -225,6 +226,7 @@ struct SessionRow: View {
                 Text([session.stateLabel, terminal?.label, session.folder].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
                 SessionGitLine(store: store, git: session.git)
             }
+            .layoutPriority(1) // in a narrow window the text takes the room before the button column's spare width
             Spacer(minLength: 8)
             if session.kind != nil && session.kind != "interactive" {
                 Text(tr("фоновая", "background")).font(.system(size: 10.5, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 2)
@@ -233,7 +235,7 @@ struct SessionRow: View {
             if session.effortLabel != nil || session.ultracode == true {
                 EffortBadge(effort: session.effortLabel, ultracode: session.ultracode == true)
             }
-            Text(age).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)).lineLimit(1).frame(width: 70, alignment: .trailing)
+            if !age.isEmpty { Text(age).font(.system(size: 12)).foregroundStyle(.white.opacity(0.55)).lineLimit(1) }
             // buttons in a fixed-width column: effort capsules line up in a column, as in the prototype
             HStack(spacing: 10) {
             if let req = focusRequest {
@@ -262,8 +264,10 @@ struct SessionRow: View {
                 .tip(block("session.stop")?.help ?? tr("Завершить сессию — продолжить позже можно через claude --resume", "End the session — resume later with claude --resume"))
             }
             }
-            // one fixed width for every row, wide enough for Go to tab + Interrupt + End: effort capsules stay in a column
-            .frame(width: 340, alignment: .trailing)
+            // one width for every row, wide enough for Go to tab + Interrupt + End: effort capsules stay in a column while the
+            // window has room for it
+            .fixedSize()
+            .frame(maxWidth: 340, alignment: .trailing)
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .tip(details)

@@ -483,7 +483,7 @@ export const WRITE_RISKS = Object.freeze({
   bin: ["~/.local/bin", "~/bin", "/usr/local/bin", "/opt/homebrew/bin", "~/.local/share/claude", "~/.npm-global", "~/.bun/bin", "~/.cargo/bin", "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules"],
   // terminals: the tab launch command (ghostty command=, kitty, WezTerm, tmux) and the session-to-tab binding that
   // the hub's typing into tabs trusts (~/.cmuxterm/claude-hook-sessions.json)
-  terminals: ["~/.cmuxterm", "~/.config/cmux", "~/.config/ghostty", "~/library/application support/com.mitchellh.ghostty", "~/.config/kitty", "~/.config/wezterm", "~/.wezterm.lua", "~/.tmux.conf", "~/.config/tmux"],
+  terminals: ["~/.cmuxterm", "~/.config/cmux", "~/.config/ghostty", "~/library/application support/com.mitchellh.ghostty", "~/.config/kitty", "~/.config/wezterm", "~/.wezterm.lua", "~/.tmux.conf", "~/.config/tmux", "~/.config/herdr-app", "~/.config/herdr-core", "~/.local/state/herdr-core"],
   ssh: ["~/.ssh"],
   git: ["~/.gitconfig", "~/.config/git", "~/.git-templates"],
   hub: ["~/library/application support/agenthub"],

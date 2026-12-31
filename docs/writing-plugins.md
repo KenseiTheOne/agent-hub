@@ -664,7 +664,7 @@ Build it with `quoteValue` (4.1) around the whole spec and single quotes around 
 
 `open.url`, `open.file`, `session.focus` and `terminal.focus` run immediately, without a confirmation, and `open.*` keep
 working while the hub is paused. `session.focus` refuses with `409 facts:<code>` when the session is not in the hub's registry or no
-terminal adapter knows its tab. The hub knows the session's terminal itself (cmux, tmux, iTerm2, Terminal.app — see
+terminal adapter knows its tab. The hub knows the session's terminal itself (cmux, Herdr, tmux, iTerm2, Terminal.app — see
 [`extension-points.md`](extension-points.md#terminal-adapter-daemonlibterminalsidmjs)), so the same line works in any of them.
 Your plugin learns session ids from `AGENTHUB_CLAUDE_SESSIONS_FILE` (trusted plugins, section 7) or from
 `~/.claude/sessions/*.json` (with an `fsRead` permission).
@@ -682,7 +682,7 @@ Refactor auth | agentSession=cx-1 pid=48213 agent=codex agentName="Refactor auth
 - `<id>` is `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (a UUID works too). The process `pid` must exist; the hub records its start
   time and drops the entry when the process ends or the pid is reused, and when the line disappears from your output.
 - There is no signature check, so **only switching to the tab works**: `session.focus <id>` finds the tab by the pid
-  in tmux, iTerm2 and Terminal.app. **In cmux it cannot**: the cmux adapter knows only the Claude Code tabs (the session
+  in Herdr, tmux, iTerm2 and Terminal.app. **In cmux it cannot**: the cmux adapter knows only the Claude Code tabs (the session
   registry and cmux's own hook file), so `session.focus` refuses such a session with `409 facts:no-terminal` and
   `terminal.focus <surfaceId>` with a non-Claude tab's surface with `409 facts:unknown-surface` — offer no switch button
   for an agent running in cmux.
@@ -1147,7 +1147,7 @@ automatically; `session-busy`, `not-foreground`, `prompt-not-found` — try on t
 hub could not confirm that the tab belongs to this very session process, so nothing was typed (`read-screen` says so
 beforehand: `bound: false`, `ready: false`) — try on a later frame; `unverified`,
 `pid-mismatch` — never type into that session; `unsupported` — the session's terminal cannot do it (iTerm2 and
-Terminal.app neither read the screen nor type; cmux and tmux do) — the answer names `terminal` and `capability`, do not
+Terminal.app neither read the screen nor type; cmux, Herdr and tmux do) — the answer names `terminal` and `capability`, do not
 retry; timeouts — check `claude-sessions.json` before retrying. The full list is in [`api.md`](api.md), "Terminal". Lines are never journaled, only their length and declared command.
 
 ## 9. Notifications

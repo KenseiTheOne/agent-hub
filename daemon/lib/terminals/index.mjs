@@ -27,6 +27,9 @@
 //   order?                                   — a number: the place in the adapter list (lower first; default 100, ties — by id);
 //   autoLaunch?                              — false: "auto" never picks it for session.launch by "installed" (only by the setting
 //                                              or by its sessions — tmux: a new window would land in a detached server);
+//   watch?(facts, onChange) → stop()         — the terminal reports changes by itself (the terminal-watch service starts it);
+//   seen?(target, facts)                     → true | false | null: the human has looked at the tab since the session finished its
+//                                              last turn (null — the terminal cannot say). Cheap: from what watch() keeps;
 //   messages?                                — { ru: {code: text}, en: {code: text} }: human texts for the adapter's own error
 //                                              codes (from available() and the operations); /state.terminals shows them in the hub
 //                                              language. available() → { error, setup: true } means "needs setup" (a human must
@@ -199,6 +202,19 @@ export function tabOf(session, facts, adapters = adaptersOf(facts)) {
   const a = loc.adapter;
   const focusable = canFocus(a);
   return { terminal: a.id, focusable, terminalInfo: { adapter: a.id, label: a.label || a.id, capabilities: capabilitiesOf(a), focusable, via: a.via || null } };
+}
+
+// Has the human looked at the session's tab since its last turn ended? → true | false | null (its terminal cannot say).
+export function seenOf(session, facts, adapters = adaptersOf(facts)) {
+  if (!session || !Number.isInteger(session.pid)) return null;
+  const loc = locate(session, facts, adapters);
+  if (loc.error || typeof loc.adapter.seen !== "function") return null;
+  try {
+    const r = loc.adapter.seen(loc.target, facts);
+    return typeof r === "boolean" ? r : null;
+  } catch {
+    return null;
+  }
 }
 
 const installedCache = new Map(); // id → { at, value }

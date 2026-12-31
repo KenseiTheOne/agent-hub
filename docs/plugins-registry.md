@@ -291,7 +291,7 @@ runs.
   LaunchDaemons, cron, systemd user, Hammerspoon, Windows startup, …), `shell` (`~/.zshrc`, `~/.zshenv`,
   `~/.bash_profile`, `~/.profile`, fish, `/etc/zshrc`, `/etc/paths`, sudoers, the PowerShell profile…), `bin`
   (`~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, global npm packages — to plant your own `claude`), `terminals`
-  (`~/.cmuxterm` — binding sessions to tabs, configs of cmux, ghostty, kitty, WezTerm, tmux), `ssh`, `git`
+  (`~/.cmuxterm` — binding sessions to tabs, configs of cmux, ghostty, kitty, WezTerm, tmux, Herdr and its socket), `ssh`, `git`
   (`~/.gitconfig`), `hub` (the Agent Hub directory except its own `PluginData/<id>` and `Cache/<id>`). Coverage is by
   segments: a path inside the place, an ancestor path (`/`, `/Users`, `~`, `~/.claude`), a mask inside the place
   (`~/Library/LaunchAgents/*.plist`) and a mask that can reach it (`~/Library/*/*.plist`, `/Users/*/.zshrc`) all count.

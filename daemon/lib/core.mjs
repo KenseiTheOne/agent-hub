@@ -29,6 +29,7 @@ import { makeCtx, makeExec } from "./ctx.mjs";
 import { PluginHost } from "./host.mjs";
 import { ADAPTERS as TERMINAL_ADAPTERS } from "./terminals/index.mjs";
 import { realExec, refuseExec } from "./terminals/_exec.mjs";
+import { realConnect, refuseConnect } from "./terminals/_sock.mjs";
 import { msg, releaseLangSource, setLangSource } from "./i18n.mjs";
 import { Settings } from "./settings.mjs";
 import { HOOK_SEEN_FILE, HookSeen } from "./hook/seen.mjs";
@@ -62,7 +63,7 @@ export { SERVICE_STATE_SLOTS } from "./core/state.mjs";
 const HOOK_LIFECYCLE = new Set(["SessionStart", "UserPromptSubmit", "SessionEnd", "Stop"]);
 
 export class Core {
-  constructor({ config, peer, journal = null, terminalExec = null }) {
+  constructor({ config, peer, journal = null, terminalExec = null, terminalConnect = null }) {
     this.config = config;
     this.peer = peer;
     // Runner of terminal tools (tmux, osascript) for the terminal layer (lib/terminals/_exec.mjs): AGENTHUB_TEST_EXEC_LOG — only
@@ -77,6 +78,8 @@ export class Core {
         : config.testMode
           ? refuseExec
           : realExec);
+    // The same for a terminal that is talked to over its own socket (lib/terminals/_sock.mjs).
+    this.terminalConnect = terminalConnect || (config.testMode ? refuseConnect : realConnect);
     this.bus = new EventEmitter();
     this.bus.setMaxListeners(200);
     // SSE event ids start from the startup timestamp (ms × 1000): a Last-Event-ID from a previous
@@ -93,6 +96,7 @@ export class Core {
     this.activeEvents = new Map(); // pluginId → Set(key)
     this.carriedEvents = new Map(); // pluginId → Set(key): plugin events kept while the host restarts it
     this.restarting = new Set(); // pluginId: removed for a restart, not yet added back (finishCarried)
+    this.rebindDenied = new Set(); // "sessionId|pid|boundPid" already in the journal (sessions.register)
     this.warned = new Map(); // `${plugin}|${msg}` → ts
     this.warnRate = new Map(); // plugin → { since, n, dropped } — warnings per minute
     this.confirmTokens = new Map();

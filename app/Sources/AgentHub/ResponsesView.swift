@@ -283,7 +283,7 @@ enum DemoSessions {
         // the turn and the limit: working for a while, finished, silent, on a limit, after it
         let iso = { (min: Double) in ISO8601DateFormatter().string(from: Date().addingTimeInterval(min * 60)) }
         list[1].turn = SessionTurn(startedAt: iso(-42))
-        list[2].turn = SessionTurn(finishedAt: iso(-9), lastMs: 38 * 60_000)
+        list[2].turn = SessionTurn(finishedAt: iso(-9), lastMs: 38 * 60_000, seen: false)
         list[1].git = SessionGit(branch: "main", dirty: 3, ahead: 2, behind: 0, upstream: true, tag: "v1.4.0", sinceTag: 2)
         list[2].git = SessionGit(branch: "main", dirty: 0, ahead: 0, behind: 0, upstream: true)
         func more(_ n: Int, _ name: String, _ status: String, turn: SessionTurn? = nil, limit: SessionLimit? = nil) {

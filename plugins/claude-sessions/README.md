@@ -92,7 +92,7 @@ that fails gets the label "not Claude Code" and does not enter the registry.
 
 **Go to tab (0.5.5).** A session with a tab in the cmux file gets `cmux.focus <surfaceId>`, as before. A terminal session
 the file does not list gets `session.focus <sessionId>`: cmux drops an entry it has not updated for 7 days (only a real
-prompt updates one), so a session left idle for a week is still open in its tab, and a session may run in tmux, iTerm2
+prompt updates one), so a session left idle for a week is still open in its tab, and a session may run in Herdr, tmux, iTerm2
 or Terminal.app. The plugin does not look for the tab itself — the hub's terminal layer does, by the session id, and
 answers `facts:no-terminal` when it knows none. Such a session no longer carries the "not in a cmux tab" mark; the mark
 stays on sessions without a terminal tab, which get no button: background runs (`claude -p`, the SDK) and sessions whose

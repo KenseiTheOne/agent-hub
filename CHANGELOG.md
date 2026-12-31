@@ -4,6 +4,19 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.23 — 2026-12-31
+
+### Added
+
+- **Herdr as a terminal** (the desktop app, [herdr.dev](https://herdr.dev)). Go to a session's tab, interrupt a turn, start a
+  new session, and let plugins read the screen and type a line — without a bridge. A tab of a closed window opens the window.
+- **"Answered, not looked at yet".** Herdr knows whether you have looked at a tab since the agent finished. Such a session is
+  marked blue and stands above the working ones, however short its turn was; once you look at the tab, it is idle again.
+
+### Fixed
+
+- In a narrow panel window the session names were cut to a few letters next to empty space.
+
 ## 0.1.22 — 2026-12-29
 
 ### Added

@@ -325,6 +325,7 @@ shell draws from what `/state` says.
 | Adapter | Where the session is | focus | read-screen | send-text | send-esc | launch | How |
 |---|---|---|---|---|---|---|---|
 | `cmux` | `~/.cmuxterm/claude-hook-sessions.json` (cmux hooks), same pid and start time; a session that file does not list — cmux is the nearest terminal among the process's ancestors, the tab by the process's tty (below) | yes | yes | yes | yes | yes | the cmux bridge (`bridge/`) — the adapter's internal detail; without it every operation answers `bridge-offline` |
+| `herdr` | herdr-core (the desktop app from herdr.dev; hub 0.1.23+) is the nearest terminal among the process's ancestors; the terminal whose program is an ancestor of the session's process | yes | yes | yes | yes | yes | herdr-core's own socket (`~/.local/state/herdr-core/default/default.sock`, `hc schema`): `terminal.list`, `terminal.read`, `terminal.send`, `terminal.interrupt`, `terminal.keys`, `events.subscribe`; the tab and the window — `Herdr do agent.focus`, `do tab.new`, `open -b` (below) |
 | `tmux` | a tmux server is the nearest terminal among the process's ancestors; the pane by `pane_tty` | yes | yes | yes | yes | yes | a known tmux binary (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `/usr/bin`) that is the server's executable, as is or after resolving links — a server running any other binary is not reached (`-L`/`-S` from its argv): `select-window`/`select-pane`/`switch-client` (+ the window of the client's terminal), `capture-pane`, `send-keys -l` with the same field checks as the bridge, `send-keys Escape`, `new-window -d` |
 | `iterm2` | iTerm2 (or its `iTermServer`) is the nearest ancestor; the tab by `tty of session` | yes | — | — | — | yes | `/usr/bin/osascript`, values only in `argv` |
 | `terminal-app` | Terminal.app is the nearest ancestor; the tab by `tty of tab` | yes | — | — | — | yes | `/usr/bin/osascript` (`do script` for a new window) |
@@ -350,7 +351,23 @@ for such a session, so `session.interrupt` goes by the registry status — and a
 before Esc (`guard` below) — and `idle` gives no hint. An entry that exists is
 used as before, with all its refusals (`pid-mismatch`, `binding-unknown`). The process environment is never read.
 
-Non-Claude agent sessions (`/state.externalSessions`, `agentSession=<id> pid=<pid>`) are located the same way, by pid: tmux,
+**Herdr.** Its terminals run in herdr-core and live on when the window is closed; the app only shows them. No bridge: the
+socket answers any process of the user. The pid herdr-core reports for a terminal is the program it started — the
+session's process or its ancestor; terminals of other machines (`pc/t1`) are skipped. A line goes in with `terminal.send`,
+which pastes it and presses Enter in one step, holds the keys a human presses meanwhile, waits while the human has an
+unsent draft and refuses a program that shows a dialog; hanging up cancels a send that is still waiting, so a line the hub
+gave up on (`herdr-typing`) is never typed later. Esc goes with `terminal.interrupt`: it is pressed at once, while a
+key of `terminal.keys` waits for the human to stop typing and is pressed even after the caller has hung up. Before it the adapter looks at the field itself: no field, a running turn
+or a draft — the usual refusals (a pale hint is told from a draft by typing one character and erasing it). Keys go only
+when the session's process is the program in front of the terminal (`not-foreground`) and its start time matches. Switching
+to a tab of a closed window opens the window. The older terminal multiplexer `herdr` is another program: no adapter.
+
+**Seen or not.** A terminal may know whether the human has looked at a tab since the agent in it finished: Herdr counts
+finished turns and keeps the number that was looked at, on any of the user's computers. Such an adapter exports `watch()`,
+which the `terminal-watch` service starts, and `seen()`; the core adds `turn.seen` to the session. For the other terminals
+the field is absent.
+
+Non-Claude agent sessions (`/state.externalSessions`, `agentSession=<id> pid=<pid>`) are located the same way, by pid: Herdr, tmux,
 iTerm2 and Terminal.app find their tab from the process ancestors and tty, so `session.focus` works there. **cmux does not
 focus them**: the cmux adapter takes a tab from `~/.cmuxterm/claude-hook-sessions.json`, which cmux's Claude Code hooks
 write, and uses the lookup by tty only for Claude Code sessions — such a session in cmux has no tab (`terminal: null`, not
@@ -397,7 +414,9 @@ export async function sendKey(target, "escape", facts, { sessionId, guard }) {} 
                                              //   answers {ok: false, error: <code>} on a refusal
 export async function launch({ cwd, name, sessionId, promptFile }, facts) {} // launch: runs bridge/launch.sh in a new tab
 export function registered(sessionId, facts, { workspaceId }) {}   // optional: the launched session appeared (default: the registry)
-export const order = 20;                     // optional, built-in adapters only: the place in the list (lower first, default 100; cmux 10, tmux 20, iterm2 30, terminal-app 40)
+export function watch(facts, onChange) {}    // optional: the terminal reports changes by itself → stop(); the terminal-watch service starts it
+export function seen(target, facts) {}       // optional: the human has looked since the last turn ended → true | false | null; cheap
+export const order = 20;                     // optional, built-in adapters only: the place in the list (lower first, default 100; cmux 10, herdr 15, tmux 20, iterm2 30, terminal-app 40)
 export const autoLaunch = false;             // optional: "auto" never picks it for session.launch by "installed" (tmux)
 export const messages = {                    // optional: human texts for the adapter's own error codes, ru and en
   ru: { "no-remote": "Включите удалённое управление в настройках терминала" },
@@ -426,7 +445,7 @@ A new terminal is a file: `daemon/lib/terminals/<id>.mjs` (found by a directory 
 `terminalInfo {adapter, label, capabilities, focusable, via}` (or `null`); `terminals {adapters: [{id, label,
 capabilities, via, installed, available, reason, reasonText, needsSetup, messages, source, sessions}], launch: {adapter,
 why} | null, prefer}` — Settings → Terminal ([`api.md`](api.md)). `session.launch` opens the tab in `services.terminal.launch` (an adapter id) or, with `"auto"` (the default),
-in the terminal most live sessions run in, otherwise in the first installed of cmux, iTerm2, Terminal (tmux only by the
+in the terminal most live sessions run in, otherwise in the first installed of cmux, Herdr, iTerm2, Terminal (tmux only by the
 setting or by its sessions: a new window would land in a detached server).
 
 ## External extensions (`<home>/Extensions`)
@@ -631,7 +650,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   `sessionId`). The plugin learns the `sessionId` from `$AGENTHUB_CLAUDE_SESSIONS_FILE` or `~/.claude/sessions/*.json`.
   In `/state.sessions[]` the core exposes `terminal` (the adapter that found the tab, or `null`), `focusable` (the tab
   was found and the adapter can switch to it) and `terminalInfo` (the adapter, its label and capabilities) — the shell
-  draws the "Go to tab" button from them. Terminals: cmux, tmux, iTerm2, Terminal.app (above, "Terminal adapter").
+  draws the "Go to tab" button from them. Terminals: cmux, Herdr, tmux, iTerm2, Terminal.app (above, "Terminal adapter").
 - **The hub pause flag** — `AGENTHUB_PAUSED=1|0` in the environment of **every** run (and action), for any plugin tier:
   `1` while `ESTOP` exists ("Pause hub"), otherwise `0`. It is always passed: an explicit `0` tells the plugin that the
   hub is new enough and background work is fine (an older hub does not pass the variable — then better not do background
@@ -703,7 +722,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   per plugin, `sendPerTabPerMin` 4 per tab — counted per session process (pid and start time), which sits in one tab
   whatever its session id becomes after `/clear` or `/resume`; every attempt that reaches the terminal counts).
 
-  The terminal: cmux (through its bridge) and tmux (through its CLI) support both routes; a session in iTerm2 or
+  The terminal: cmux (through its bridge), Herdr (through its socket) and tmux (through its CLI) support both routes; a session in iTerm2 or
   Terminal.app gets `409 terminal:unsupported {terminal, capability}` — do not retry, it will not change.
 
   Errors: `400 terminal:bad-text`, `args:*`; `403 terminal:not-a-plugin | untrusted | not-declared |
@@ -711,7 +730,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   not-foreground | process-unknown | prompt-not-found | prompt-not-empty | prompt-mismatch | bridge-offline |
   terminal-test-mode` (`no-tab` — no terminal knows the session's tab, or the terminal no longer shows it: the tab was
   closed; `tab-ambiguous` — cmux names the session's terminal device in more than one tab); `423 estop`; `429 terminal:rate-limited` (`scope: requests|plugin|tab`, `retryAfterMs`); `501
-  terminal:bridge-outdated`; `502 terminal:cmux-failed | cmux-bad-output | cmux-output-too-large | tmux-failed`, `504 terminal:bridge-timeout |
+  terminal:bridge-outdated`; `502 terminal:cmux-failed | cmux-bad-output | cmux-output-too-large | tmux-failed | herdr-failed`, `504 terminal:bridge-timeout |
   bridge-pickup-timeout | cmux-timeout | tmux-timeout | deadline` — a bridge or terminal failure; `503 terminal:disabled`
   — the service is off. What the plugin should do:
   - `prompt-not-empty` — the field holds a human draft. Faint text (the placeholder of a fresh session `Try "…"`,
@@ -751,7 +770,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   `autostart` — LaunchAgents/LaunchDaemons, cron, `~/.config/autostart`, systemd user, Hammerspoon, the Windows startup
   folder; `shell` — `~/.zshrc` and the other shell startup files, `/etc/paths`, sudoers, the PowerShell profile; `bin` —
   program directories on PATH and global npm packages; `terminals` — `~/.cmuxterm` (the session-to-tab binding that hub
-  typing trusts), configs of cmux, ghostty, kitty, WezTerm, tmux; `ssh`; `git`; `hub` — the hub directory except its own
+  typing trusts), configs of cmux, ghostty, kitty, WezTerm, tmux, Herdr and its socket; `ssh`; `git`; `hub` — the hub directory except its own
   `PluginData/<id>` and `Cache/<id>` (all of `PluginData`, another id and the service files directly in `Cache` —
   `claude-sessions.json`, `usage.json` — are loud). Coverage is computed by path segments: a path inside the place, an
   ancestor of the place (including `/`, `/Users`, `/System/Volumes/Data/Users/<u>`) and a mask that can reach it
@@ -925,7 +944,7 @@ unescaped. Parameters:
 | `sessionStatus=busy\|waiting\|idle`, `waitingFor=…`, `sessionName=…`, `sessionCwd=…`, `sessionWorkCwd=…` (hub 0.1.22+: the folder it works in now, when it left the one it was started in), `surfaceId=…`, `workspaceId=…` | session data for the registry |
 | `sessionEffort=low\|medium\|high\|xhigh\|max`, `sessionUltracode=true\|false` | the effort of the last turn and ⚡ultracode (claude-sessions — from metadata fields of the transcript tail); an unknown value is dropped; in `/state.sessions[].effort`/`ultracode` |
 | `sessionModel="…"`, `sessionModelSource=turn\|command`, `sessionEffortSource=turn\|command`, `sessionAt=<ISO 8601>` | contract 3: the session model (an id from a turn record or a name from `/model` output; letters, digits, space and `._:()[]/+-`, up to 64), where the model and effort came from (the last turn or a `/model`, `/effort` command after it — the command wins) and the time of the transcript record they came from; unknown values are dropped; in `/state.sessions[].model`/`modelSource`/`effortSource`/`metaAt` and in `Cache/claude-sessions.json`. Only trusted plugins write to the registry |
-| `sessionTurnAt=<ISO 8601>`, `sessionSilentSince=<ISO 8601>`, `sessionFinishedAt=<ISO 8601>`, `sessionTurnMs=<ms>`, `sessionOutcome=error`, `sessionSettling=true`, `sessionBackground=true` | the session's turn (hub 0.1.22+, within contract 3), on a `session=` or an `agentSession=` line: the running turn began; a working session has been silent since; the last long turn ended and how long it worked; it stopped on an API error; it has just stopped (whether it is finished is known in a moment); the turn is over but background work goes on (work for the shutdown verdict). In `/state` — `turn`. Send only what a row should say: the core has no thresholds of its own. An `agentSession=` line may also carry `sessionStatus=` |
+| `sessionTurnAt=<ISO 8601>`, `sessionSilentSince=<ISO 8601>`, `sessionFinishedAt=<ISO 8601>`, `sessionTurnMs=<ms>`, `sessionOutcome=error`, `sessionSettling=true`, `sessionBackground=true` | the session's turn (hub 0.1.22+, within contract 3), on a `session=` or an `agentSession=` line: the running turn began; a working session has been silent since; the last turn ended and how long it worked (hub 0.1.23+: any turn — the hub shows a short one only while nobody has looked at it, see `turn.seen`; send `event=` for those worth a notification); it stopped on an API error; it has just stopped (whether it is finished is known in a moment); the turn is over but background work goes on (work for the shutdown verdict). In `/state` — `turn`. Send only what a row should say: the core has no thresholds of its own. An `agentSession=` line may also carry `sessionStatus=` |
 | `sessionLimitUntil=<ISO 8601>\|unknown`, `sessionLimitAuto=true\|false`, `sessionLimitOver=true` | the session stands on a usage limit (hub 0.1.22+, within contract 3): when it resets and whether the session continues by itself then; no `sessionLimitAuto=` — not known; `sessionLimitOver=true` — it has reset and the session still stands. In `/state` — `limit`. A Claude Code session with `true` counts as "needs the Mac on" in the shutdown verdict |
 | `bash=`, `shell=`, `terminal=`, `paramN=` | **forbidden**: dropped, with a warning in the journal |
 | `stat="<caption>"`, `note="…"` | a number card on the plugin page: the line title is the value ("04:30"), `stat` the caption, `note` a line under it (`color=` — its color); consecutive ones form a row |

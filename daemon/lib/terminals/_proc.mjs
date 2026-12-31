@@ -9,6 +9,7 @@
 //   claude → zsh → login → Terminal              → terminal-app
 //   claude → zsh → login → cmux                  → cmux (its adapter finds tabs from cmux's own session file first; a
 //                                                  session that file no longer lists — by this chain)
+//   claude → zsh → herdr-core (Herdr Core.app)  → herdr
 //   claude → zsh → login → Ghostty | kitty | WezTerm | … → that host (no adapter yet)
 // The process environment (TERM_PROGRAM, TMUX) is not read: it may hold secrets of the session.
 
@@ -24,6 +25,7 @@ export const HOSTS = Object.freeze([
   ["iterm2", (p) => p.includes("/iTerm.app/Contents/") || /^iTermServer/.test(basename(p))],
   ["terminal-app", (p) => p.endsWith("/Terminal.app/Contents/MacOS/Terminal")],
   ["cmux", (p) => p.includes("/cmux.app/Contents/")],
+  ["herdr", (p) => p.includes("/Herdr Core.app/Contents/") || p.includes("/Herdr.app/Contents/") || basename(p) === "herdr-core"],
   ["ghostty", (p) => p.includes("/Ghostty.app/Contents/")],
   ["kitty", (p) => p.includes("/kitty.app/Contents/")],
   ["wezterm", (p) => p.includes("/WezTerm.app/Contents/") || basename(p) === "wezterm-gui"],
@@ -52,6 +54,17 @@ function ancestorOf(pid, facts) {
     } catch {}
   }
   return null;
+}
+
+// pid itself and its ancestors, nearest first — for an adapter whose terminal names the pid of the program it started.
+export function ancestorsOf(pid, facts) {
+  const out = [];
+  let cur = pid;
+  for (let i = 0; i <= MAX_DEPTH && Number.isInteger(cur) && cur > 1; i++) {
+    out.push(cur);
+    cur = ancestorOf(cur, facts)?.ppid;
+  }
+  return out;
 }
 
 // The nearest terminal host among the ancestors of pid. → { id, pid, path } | null.

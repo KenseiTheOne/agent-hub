@@ -46,6 +46,8 @@ read by the built-in `agents`, `quota` and `spend` plugins, and three throwaway 
   - native notifications: a click opens the plugin's link or its page, and a plugin may put up to two of its buttons
     on the banner; confirmations with text written by the core;
   - English and Russian (System / English / Русский).
+- **Terminals** — cmux, Herdr, tmux, iTerm2 and Terminal.app: the hub finds the tab of a session by itself and does in it what
+  that terminal allows. Only cmux needs the bridge.
 - **cmux bridge** (`bridge/`), **hook** (`hook/agenthub-hook`) and a **Claude Code plugin** (`claude-plugin/`) to
   answer sessions from the hub.
 

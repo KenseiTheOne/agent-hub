@@ -45,8 +45,9 @@ const MAC_ONLY = new Set([
   "lib/primitives/_actions-support.mjs",
   "lib/primitives/cmux.focus.mjs",
   "lib/primitives/terminal.focus.mjs",
-  // terminal adapters: tmux, iTerm2 and Terminal.app (AppleScript) — macOS terminals and paths
+  // terminal adapters: Herdr, tmux, iTerm2 and Terminal.app (AppleScript) — macOS terminals and paths
   "lib/terminals/cmux.mjs",
+  "lib/terminals/herdr.mjs",
   "lib/terminals/tmux.mjs",
   "lib/terminals/iterm2.mjs",
   "lib/terminals/terminal-app.mjs",

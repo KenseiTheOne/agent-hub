@@ -405,10 +405,12 @@ or `command` (a `/model` or `/effort` command after it — it wins over the turn
 record the model and effort came from (the newer of the two, ISO 8601). The source is the same trusted-plugin line
 parameters: `sessionModel=`, `sessionModelSource=`, `sessionEffortSource=`, `sessionAt=`; an unknown value is `null`.
 `workCwd` (hub 0.1.22+) — the folder the session works in now, when that is not `cwd` (where it was started), otherwise
-`null`; `git` is read there first. `turn` (hub 0.1.22+) — `null` or `{startedAt, silentSince, finishedAt, lastMs, outcome, settling, background}`: the running turn began
+`null`; `git` is read there first. `turn` (hub 0.1.22+) — `null` or `{startedAt, silentSince, finishedAt, lastMs, outcome, settling, background, seen?}`: the running turn began
 at `startedAt` (moved forward by the time it waited for the human); `silentSince` — a working session has written nothing
-since then (sent past 15 min); `finishedAt`, `lastMs` — the last turn that worked 10 min or more ended then and took that
-long, `outcome: "error"` — it stopped on an API error (counted from 1 min); `background` — the turn is over, but the
+since then (sent past 15 min); `finishedAt`, `lastMs` — the last turn ended then and took that
+long (before 0.1.23 only a turn of 10 min or more; the built-in plugins still announce only those), `seen` (0.1.23+) — the human
+has looked at the tab since then; there is no field when no turn has ended or the session's terminal cannot say (now only
+Herdr can), `outcome: "error"` — it stopped on an API error (counted from 1 min); `background` — the turn is over, but the
 session's subagents or a background shell still work (counted as work in `idle`); `settling` — it has just stopped. Times are ISO 8601, unknown ones `null`. `limit` (0.1.22+) — `null` or `{until,
 auto, over}`: the session stands on a usage limit; `until` — when it resets (`null` — not said), `auto` — whether the session
 continues by itself then (`null` — not known), `over` — it has reset and the session still stands (one that continues by itself
@@ -419,7 +421,7 @@ composed from the conversation, `derived` — from the folder and branch): `/sta
 name is not put into `Cache/claude-sessions.json` (`name: null`). These fields and the `Cache/claude-sessions.json` file
 (below, "Other files") are metadata only. `terminal` and `focusable` (contract 3) are computed by the core on every
 response and are not stored in the registry: `terminal` — the id of the terminal layer adapter (`lib/terminals/`) that
-found the session tab (`cmux`, `tmux`, `iterm2`, `terminal-app`; a string, as in contract 3), otherwise `null` (a cmux
+found the session tab (`cmux`, `herdr`, `tmux`, `iterm2`, `terminal-app`; a string, as in contract 3), otherwise `null` (a cmux
 session is found by cmux's own session file, and one that file no longer lists — by its process: cmux is the nearest
 terminal among its ancestors);
 `focusable` — the tab was found and the adapter can switch to it (`session.focus`); `terminalInfo` — `{adapter, label,
@@ -468,7 +470,7 @@ helper, grant a permission: `available()` returned `{error, setup: true}`; the s
 `409 facts:<code>` / `terminal:<code>`), `source` — `builtin` (`daemon/lib/terminals`) or `extension`
 (`<home>/Extensions/terminals`, below "Extensions"), `sessions` (live sessions detected in it); `launch` — where `session.launch` opens a new tab
 (`{adapter, why}`: `setting` — `services.terminal.launch`, `sessions` — most live sessions run there, `installed` — the
-first installed of cmux, iTerm2, Terminal) or `null` — no terminal can; `prefer` — the setting (`auto` by default).
+first installed of cmux, Herdr, iTerm2, Terminal) or `null` — no terminal can; `prefer` — the setting (`auto` by default).
 `extensions` — external daemon extensions in `<home>/Extensions` (below, "Extensions"); an older daemon has no field.
 `bridge` — the cmux bridge (the actions service; `null` if there is no such service): `online` — connected and polling
 (stopped polling for more than 40 s — `false` and the `bridge.disconnected` event with `reason: "stale"`),
@@ -1033,14 +1035,14 @@ stopped and is in the foreground of its terminal (`409 terminal:not-foreground|p
 plugin and per tab (`429`, `scope: plugin|tab`; the tab is counted by the session's process, pid and start time — one
 live process sits in one tab, whatever key the adapter gives the tab and whatever the session id becomes after `/clear`
 or `/resume`). Then the terminal:
-`409 terminal:bridge-offline|no-tab|tab-ambiguous|prompt-not-found|prompt-not-empty|session-busy|prompt-mismatch|terminal-test-mode`
+`409 terminal:bridge-offline|no-tab|tab-ambiguous|prompt-not-found|prompt-not-empty|session-busy|prompt-mismatch|not-foreground|herdr-offline|herdr-typing|terminal-test-mode`
 (`no-tab` — the terminal does not show a tab for the session's process; `tab-ambiguous` — a cmux session the cmux file
 does not list, and cmux names its terminal device in more than one tab: the hub does not guess),
 `501 terminal:bridge-outdated` (a bridge without these operations, or without `find-surface` for a cmux session the cmux
-file does not list), `502 terminal:cmux-failed|cmux-bad-output|cmux-output-too-large|tmux-failed` (`cmux-bad-output` —
+file does not list), `502 terminal:cmux-failed|cmux-bad-output|cmux-output-too-large|tmux-failed|herdr-failed` (`cmux-bad-output` —
 cmux answered `find-surface` with something that is not the tree the bridge knows: another cmux version;
 `cmux-output-too-large` — its answer did not fit the bridge's buffer),
-`504 terminal:bridge-timeout|bridge-pickup-timeout|cmux-timeout|tmux-timeout|deadline` (Enter only before the `enterBy` deadline the
+`504 terminal:bridge-timeout|bridge-pickup-timeout|cmux-timeout|tmux-timeout|herdr-timeout|deadline` (Enter only before the `enterBy` deadline the
 daemon puts into the operation; a late bridge answer is `bridge-op-late` in the journal). No service —
 `503 terminal:disabled`. Journal: `terminal-send {plugin, sessionId, surfaceId, workspaceId, terminal, tab, len, sha, head,
 ok, error}` (`surfaceId`/`workspaceId` — cmux only, and `null` for a cmux session found by its process: the tab found for
@@ -1388,7 +1390,7 @@ without the bridge); a switch failure — 200 `{ok: false, result: {error, termi
 conversation-based auto-title is not shown), otherwise "…session <first 8 characters of the id>…".
 It also takes a non-Claude agent session from `externalSessions` (hub 0.1.3+): `sessionId` is then
 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` (a UUID fits too; anything else — `400 args:sessionId:pattern`), the tab is found by the
-agent's pid (tmux, iTerm2, Terminal.app). `session.interrupt` and `session.stop` refuse such a session with 409
+agent's pid (Herdr, tmux, iTerm2, Terminal.app). `session.interrupt` and `session.stop` refuse such a session with 409
 `facts:external-session`, the `/terminal/*` routes with `409 terminal:external-session`.
 
 `terminal.focus <surfaceId> [workspaceId=…]` — switch to a terminal tab by its id (the `surfaceId` of a session record):

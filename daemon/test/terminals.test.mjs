@@ -239,6 +239,7 @@ test("adapter selection: each session goes to the adapter of its terminal; cmux 
     ADAPTERS.map((a) => [a.id, capabilitiesOf(a)]),
     [
       ["cmux", ["focus", "read-screen", "send-text", "send-esc", "launch"]],
+      ["herdr", ["focus", "read-screen", "send-text", "send-esc", "launch"]],
       ["tmux", ["focus", "read-screen", "send-text", "send-esc", "launch"]],
       ["iterm2", ["focus", "launch"]],
       ["terminal-app", ["focus", "launch"]],
@@ -367,7 +368,7 @@ test("session.focus: tmux, iTerm2 and Terminal.app sessions; a host without an a
     assert.equal(by[S_TMUX].focusable, true);
     assert.deepEqual(by[S_ITERM].terminalInfo, { adapter: "iterm2", label: "iTerm2", capabilities: ["focus", "launch"], focusable: true, via: null });
     assert.deepEqual([by[S_OTHER].terminal, by[S_OTHER].focusable, by[S_OTHER].terminalInfo], [null, false, null]);
-    assert.deepEqual(st.terminals.adapters.map((a) => [a.id, a.sessions]), [["cmux", 0], ["tmux", 1], ["iterm2", 1], ["terminal-app", 1]]);
+    assert.deepEqual(st.terminals.adapters.map((a) => [a.id, a.sessions]), [["cmux", 0], ["herdr", 0], ["tmux", 1], ["iterm2", 1], ["terminal-app", 1]]);
     for (const sid of [S_TMUX, S_ITERM, S_TERM]) {
       const r = await h.core.invoke({ id: "session.focus", args: { sessionId: sid }, peer: CLI });
       assert.equal(r.status, 200, `${sid}: ${JSON.stringify(r.body)}`);
@@ -547,7 +548,7 @@ test("a test hub without a command double never starts a terminal tool", async (
 // ---------- the adapter list: a directory scan, adapter texts, "needs setup" (G12) ----------
 
 test("adapters: found by a directory scan in their declared order; a core's list comes from the terminal.adapters fact; own texts and needs-setup reach /state.terminals", () => {
-  assert.deepEqual(ADAPTERS.map((a) => [a.id, a.order]), [["cmux", 10], ["tmux", 20], ["iterm2", 30], ["terminal-app", 40]]);
+  assert.deepEqual(ADAPTERS.map((a) => [a.id, a.order]), [["cmux", 10], ["herdr", 15], ["tmux", 20], ["iterm2", 30], ["terminal-app", 40]]);
   assert.equal(adapterProblem({ id: "Bad id", locate() {} }), "bad-id");
   assert.equal(adapterProblem({ id: "x" }), "no-locate");
   assert.equal(adapterProblem({ id: "x", locate() {}, capabilities: ["teleport"] }), "bad-capabilities");

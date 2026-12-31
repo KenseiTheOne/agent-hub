@@ -13,10 +13,10 @@ tree's root. A process that fails a rule is an ordinary `cli` peer and is told w
 class" in [`docs/api.md`](../docs/api.md#peer-classes).
 
 The bridge is the **cmux terminal adapter's internal detail** (`daemon/lib/terminals/cmux.mjs`): the core and the shell
-talk to terminals only through the terminal layer, and only cmux sessions need the bridge. Other terminals (tmux, iTerm2,
+talk to terminals only through the terminal layer, and only cmux sessions need the bridge. Other terminals (Herdr, tmux, iTerm2,
 Terminal.app) have their own adapters and work without it — see
 [`docs/extension-points.md`](../docs/extension-points.md#terminal-adapter-daemonlibterminalsidmjs). The input-field
-analysis (`analyzeScreen`) lives in `daemon/lib/terminals/_screen.mjs` and is shared with the tmux adapter; the bridge
+analysis (`analyzeScreen`) lives in `daemon/lib/terminals/_screen.mjs` and is shared with the tmux and Herdr adapters; the bridge
 imports it from there, so it runs only from a hub tree that has `daemon/` next to `bridge/`.
 
 ## Running

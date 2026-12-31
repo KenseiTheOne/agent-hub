@@ -5,7 +5,7 @@
 
 import { cleanPhrase } from "../output.mjs";
 import { sysAsync } from "../peer.mjs";
-import { tabOf } from "../terminals/index.mjs";
+import { seenOf, tabOf } from "../terminals/index.mjs";
 import { msg, t } from "../i18n.mjs";
 import { trustedPlugin } from "./tiers.mjs";
 
@@ -68,6 +68,8 @@ export class CoreSessions {
       processTtyAsync: (pid) => (Number.isInteger(pid) && pid > 0 ? sysAsync(core.peer?.sys, "ttyName", pid) : Promise.resolve(null)),
       // Runs a terminal's tool for an adapter (tmux, osascript): → Promise<{code, stdout, timedOut}>.
       terminalExec: (file, args, opts) => core.terminalExec(file, args, opts),
+      // A connection to a terminal's own socket for an adapter (herdr): → net.Socket | null (refused).
+      terminalConnect: (path) => core.terminalConnect(path),
       // Whose process has this pid: a running plugin run (standard) or its streamable process. → {id, source, tier,
       // trusted, net} or null. The route that serves plugins (POST /connections/:id/mcp) uses this to identify the
       // plugin by the peer pid on the socket: a plugin's child process is not included, a plugin action (and a background
@@ -116,10 +118,20 @@ export class CoreSessions {
         if (prev && prev.pid !== pid) {
           // session_id is already held by another process: move it only if that one has exited (or the pid was reused).
           // Otherwise an agent of another session could write this id into its ~/.claude/sessions/<pid>.json and take the session.
+          // Nor does a later `claude --resume <id>` take it from a live process: an agent can start one in a pseudo-terminal, and
+          // nothing in the process tells it from the human's own tab.
           if (await core.boundElsewhere(sessionId, pid)) {
-            core.journal.write({ type: "session-rebind-denied", sessionId, pid, boundPid: prev.pid, source: source || null });
+            // the same line comes with every frame: one record per pair of processes
+            const key = `${sessionId}|${pid}|${prev.pid}`;
+            if (!core.rebindDenied.has(key)) {
+              if (core.rebindDenied.size > 500) core.rebindDenied.clear();
+              core.rebindDenied.add(key);
+              core.journal.write({ type: "session-rebind-denied", sessionId, pid, boundPid: prev.pid, source: source || null });
+            }
             return { verified: false, reason: "bound-elsewhere" };
           }
+          // another claim was settled while this one was being checked
+          if (![prev.pid, pid, undefined].includes(core.sessionMap.get(sessionId)?.pid)) return { verified: false, reason: "bound-elsewhere" };
           core.sessionMap.delete(sessionId);
         }
         const cur = core.sessionMap.get(sessionId) || { sessionId, pid, sources: [], interactive: false };
@@ -168,8 +180,15 @@ export class CoreSessions {
       try {
         if (this.facts) tab = tabOf(s, this.facts);
       } catch {}
-      return { ...s, ...tab, git: git?.get(s.sessionId) ?? null };
+      return { ...s, ...tab, turn: this.turnSeen(s), git: git?.get(s.sessionId) ?? null };
     });
+  }
+  // The session's turn with `seen` — whether the human has looked at its tab since the last turn ended — when the turn has
+  // ended and the terminal can say.
+  turnSeen(s) {
+    if (!s.turn?.finishedAt || !this.facts) return s.turn ?? null;
+    const seen = seenOf(s, this.facts);
+    return seen === null ? s.turn : { ...s.turn, seen };
   }
   // What the git service knows about the sessions of one registry. → Map(sessionId → git | null) | null (no service)
   sessionGit(kind) {
@@ -299,7 +318,7 @@ export class CoreSessions {
       try {
         if (this.facts) tab = tabOf(s, this.facts);
       } catch {}
-      return { ...s, ...tab, git: git?.get(s.sessionId) ?? null };
+      return { ...s, ...tab, turn: this.turnSeen(s), git: git?.get(s.sessionId) ?? null };
     });
   }
 
@@ -374,6 +393,7 @@ export class CoreSessions {
 export function sessionLabel(reason, lang = "ru") {
   if (reason === "no-file" || reason === "no-path") return t(lang, "session.label.no-file");
   if (reason === "no-process") return t(lang, "session.label.no-process");
+  if (reason === "bound-elsewhere") return t(lang, "session.label.elsewhere");
   return t(lang, "session.label.other");
 }
 
@@ -390,7 +410,8 @@ const SESSION_FIELDS = ["status", "waitingFor", "name", "nameSource", "cwd", "wo
 // The turn of a session (session= and agentSession= lines) → { startedAt, silentSince, finishedAt, lastMs, outcome, settling, background } | null:
 //   startedAt   — sessionTurnAt=: the running turn began then (a busy or waiting session);
 //   silentSince — sessionSilentSince=: a working session has written nothing since then (the plugin sends it past its threshold);
-//   finishedAt, lastMs — sessionFinishedAt=, sessionTurnMs=: the last long turn ended then and took that long;
+//   finishedAt, lastMs — sessionFinishedAt=, sessionTurnMs=: the last turn ended then and took that long;
+//   seen        — added by the core (turnSeen) when the session's terminal knows it: the human has looked since then;
 //   outcome     — sessionOutcome=error: that turn ended with an API error, not with an answer; otherwise null;
 //   settling    — sessionSettling=true: it has just stopped, whether it is finished is known in a moment;
 //   background  — sessionBackground=true: the turn is over, but the session's subagents or shell still work.

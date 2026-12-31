@@ -877,9 +877,12 @@ test("claude-sessions: a long turn that ended is finished — once it settled, w
   assert.deepEqual([done.s.finishedAt, done.s.turnMs, done.s.outcome, done.s.justFinished], [T0 + 12 * MIN + 5000, 12 * MIN + 5000, null, true]);
   // stays on the row, the event only for half an hour; a new turn clears it; 12 hours later it is gone
   assert.equal(follow([[60 * MIN, { status: "idle" }]], done.mem).s.justFinished, false);
-  assert.equal(follow([[61 * MIN, { status: "busy" }], idle(61 * MIN + 5000), idle(62 * MIN)], done.mem).s.finishedAt, undefined);
-  // short
-  assert.equal(follow([...work(0, 9 * MIN), idle(9 * MIN + 5000), idle(10 * MIN)]).s.finishedAt, undefined);
+  assert.equal(follow([[61 * MIN, { status: "busy" }], idle(61 * MIN + 5000), idle(62 * MIN)], done.mem).s.turnMs, 5000);
+  // short: the hub is told (its terminal may know that nobody has looked yet), but it is not announced
+  const short = follow([...work(0, 9 * MIN), idle(9 * MIN + 5000), idle(10 * MIN)]).s;
+  assert.deepEqual([short.finishedAt, short.justFinished], [T0 + 9 * MIN + 5000, false]);
+  const row = parseOutput(C.render({ sessions: [{ ...short, kind: "interactive", name: "a" }], died: [], problems: [], agentsOk: true }, T0 + 10 * MIN, "en")).body.find((i) => i.params.session);
+  assert.deepEqual([row.title, row.event ?? null, row.params.sessionTurnMs], ["a — idle", null, String(9 * MIN + 5000)]);
   // a pause shorter than the settling time is the same turn
   assert.equal(follow([...work(0, 6 * MIN), idle(6 * MIN + 5000), ...work(6 * MIN + 10_000, 12 * MIN + 10_000), idle(12 * MIN + 20_000), idle(13 * MIN)]).s.turnMs, 12 * MIN + 20_000);
   // Esc — the human is at the keyboard
@@ -896,12 +899,27 @@ test("claude-sessions: a long turn that ended is finished — once it settled, w
   assert.equal(follow([...work(0, 12 * MIN, { entrypoint: "sdk-cli" }), idle(13 * MIN, { entrypoint: "sdk-cli" }), idle(14 * MIN, { entrypoint: "sdk-cli" })]).s.finishedAt, undefined);
 });
 
+test("claude-sessions: one session open in two tabs — each process has its own turn", () => {
+  const mem = C.newMemory();
+  let pair;
+  const at = (ms, status) => {
+    const S = (pid, o) => ({ sessionId: SID.busy, pid, kind: "interactive", entrypoint: "cli", end: null, ...o });
+    pair = [S(1, { status: "idle" }), S(2, { status, writtenAt: T0 + ms, waitingSince: T0 + 12 * MIN })];
+    C.trackTurns(pair, mem, T0 + ms, { subagents: () => 0 });
+  };
+  for (let t = 0; t <= 19 * MIN; t += 30_000) at(t, t > 12 * MIN && t < 17 * MIN ? "waiting" : "busy");
+  assert.equal(pair[1].turnAt, T0 + 5 * MIN);
+  at(19 * MIN + 5000, "idle");
+  at(20 * MIN, "idle");
+  assert.deepEqual([pair[0].finishedAt, pair[1].turnMs, pair[1].justFinished], [undefined, 14 * MIN + 5000, true]);
+});
+
 test("claude-sessions: time spent waiting for the human is not work", () => {
   const { s, mem } = follow([...work(0, 5 * MIN), [5 * MIN + 1000, { status: "waiting", waitingSince: T0 + 5 * MIN }], [6 * MIN, { status: "waiting", waitingSince: T0 + 5 * MIN }]]);
   assert.equal(s.turnAt, T0);
   const back = follow([...Array.from({ length: 100 }, (_, i) => [6 * MIN + i * 30_000, { status: "waiting", waitingSince: T0 + 5 * MIN }]), [55 * MIN + 30_000, { status: "busy" }]], mem).s;
   assert.equal(back.turnAt, T0 + 50 * MIN + 30_000, "5 minutes of work so far");
-  assert.equal(follow([[57 * MIN, { status: "idle" }], [57 * MIN + 30_000, { status: "idle" }]], mem).s.finishedAt, undefined, "under 10 minutes of work");
+  assert.equal(follow([[57 * MIN, { status: "idle" }], [57 * MIN + 30_000, { status: "idle" }]], mem).s.turnMs, 5 * MIN, "49 minutes of waiting are not in it");
 });
 
 test("claude-sessions: silent — working, but nothing written for 15 minutes; subagents, sleep and a limit are not silence", () => {
@@ -1020,7 +1038,7 @@ test("claude-sessions: a background shell is not a running turn — no silence, 
   const shell = (from, to) => Array.from({ length: (to - from) / 30_000 + 1 }, (_, i) => [from + i * 30_000, { status: "busy", hintStatus: "shell", statusUpdatedAt: T0 + from, writtenAt: T0 + from }]);
   // a short turn starts a dev server: hours later nothing is silent, nothing is announced
   const dev = follow([...work(0, 2 * MIN), ...shell(2 * MIN, 60 * MIN)]);
-  assert.deepEqual([dev.s.background, dev.s.silentSince, dev.s.finishedAt, dev.s.turnAt], [true, undefined, undefined, undefined]);
+  assert.deepEqual([dev.s.background, dev.s.silentSince, dev.s.justFinished, dev.s.turnAt], [true, undefined, false, undefined]);
   assert.equal(follow([[61 * MIN, { status: "busy", hintStatus: "busy", statusUpdatedAt: T0 + 61 * MIN }]], dev.mem).s.turnAt, T0 + 61 * MIN, "a new prompt is a new turn");
   // a long one is announced although the shell goes on
   const long = follow([...work(0, 12 * MIN), ...shell(12 * MIN + 1000, 13 * MIN + 1000)]).s;
@@ -1037,7 +1055,7 @@ test("claude-sessions: the time the Mac slept is not work; a turn saved before t
   // 5 minutes of work with 9 hours of sleep inside
   const { s, mem } = follow([...work(0, 3 * MIN), ...work(543 * MIN, 545 * MIN)]);
   assert.equal(s.turnAt, T0 + 540 * MIN);
-  assert.equal(follow([[545 * MIN + 5000, { status: "idle" }], [546 * MIN, { status: "idle" }]], mem).s.finishedAt, undefined);
+  assert.equal(follow([[545 * MIN + 5000, { status: "idle" }], [546 * MIN, { status: "idle" }]], mem).s.turnMs, 5 * MIN + 5000);
   // the plugin was off for 7 hours
   const root = mkdtempSync(join(tmpdir(), "ah-cs-"));
   try {

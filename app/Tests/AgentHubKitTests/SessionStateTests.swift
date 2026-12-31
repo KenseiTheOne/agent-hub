@@ -21,9 +21,21 @@ import Testing
         #expect(state("idle", SessionTurn(background: true)) == .background)
         // a background shell: the agent still calls the session busy
         #expect(state("busy", SessionTurn(background: true)) == .background)
-        if case .finished = state("busy", SessionTurn(finishedAt: iso(-9), lastMs: 1, background: true)) {} else { Issue.record("the turn is over") }
+        if case .finished = state("busy", SessionTurn(finishedAt: iso(-9), lastMs: 700_000, background: true)) {} else { Issue.record("the turn is over") }
+        #expect(state("busy", SessionTurn(finishedAt: iso(-9), lastMs: 1000, background: true)) == .background)
         #expect(state("idle", SessionTurn(settling: true)).label == "idle" && state("idle", SessionTurn(settling: true)).order == state("busy").order, "the row stays where it was")
         #expect(state("idle") == .idle && state("shell") == .unknown && state(nil) == .unknown)
+    }
+
+    @Test func anAnswerNobodyHasLookedAt() {
+        let short = { (seen: Bool?) in state("idle", SessionTurn(finishedAt: iso(-9), lastMs: 90_000, seen: seen)) }
+        #expect(short(false).label.hasPrefix("answered at ") && short(false).label.hasSuffix(", not looked at yet · worked 1 min"))
+        #expect(short(false).shortLabel.hasPrefix("answered ") && short(false).order < state("busy").order, "above the working ones")
+        #expect(short(true) == .idle && short(nil) == .idle, "a short turn says nothing once seen, or when the terminal can't tell")
+        #expect(state("idle", SessionTurn(finishedAt: iso(-9), lastMs: 38 * 60_000, seen: true)).label.hasPrefix("finished at "), "a long one stays on the row")
+        let old = { (seen: Bool?) in state("idle", SessionTurn(finishedAt: iso(-13 * 60), lastMs: 38 * 60_000, seen: seen)) }
+        #expect(old(false).order == short(false).order && old(true) == .idle && old(nil) == .idle, "in the morning the evening's answer still waits; the rest is no news")
+        #expect(state("busy", SessionTurn(startedAt: iso(-1.1), finishedAt: iso(-9), lastMs: 90_000, seen: false)).label == "working · 1 min")
     }
 
     @Test func theLimit() {

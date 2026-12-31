@@ -393,7 +393,7 @@ test("/terminal/* routes are cli class only (the plugin process is identified by
       ["POST", "/terminal/send-text", ["cli"]],
     ],
   );
-  assert.deepEqual(ADAPTERS.map((a) => a.id), ["cmux", "tmux", "iterm2", "terminal-app"]);
+  assert.deepEqual(ADAPTERS.map((a) => a.id), ["cmux", "herdr", "tmux", "iterm2", "terminal-app"]);
 });
 
 test("send-text: a trusted plugin with the permission types into a free tab; the journal has no text", async () => {

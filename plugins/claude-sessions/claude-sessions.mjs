@@ -3,11 +3,11 @@
 //
 // <agenthub.title>Claude Code Сессии</agenthub.title>
 // <agenthub.title lang="en">Claude Code Sessions</agenthub.title>
-// <agenthub.version>0.6.0</agenthub.version>
+// <agenthub.version>0.6.1</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
-// <agenthub.desc>Сессии Claude Code по вкладкам cmux: кто работает, кто ждёт вас, кто оборвался</agenthub.desc>
-// <agenthub.desc lang="en">Claude Code sessions by cmux tab: who's working, who needs you, who stopped</agenthub.desc>
+// <agenthub.desc>Сессии Claude Code по вкладкам терминала: кто работает, кто ждёт вас, кто оборвался</agenthub.desc>
+// <agenthub.desc lang="en">Claude Code sessions by terminal tab: who's working, who needs you, who stopped</agenthub.desc>
 // <agenthub.requires name="Claude Code" url="https://claude.com/product/claude-code" check="~/.claude">агент, чьи сессии показывает плагин</agenthub.requires>
 // <agenthub.requires lang="en" name="Claude Code">the agent whose sessions this plugin shows</agenthub.requires>
 // <agenthub.status value="ok" label="Никто не ждёт">Сессии работают или свободны — от вас ничего не нужно</agenthub.status>
@@ -57,11 +57,13 @@ const RECENT_MS = 2 * 3_600_000;
 // The turn (0.6.0). Thresholds were picked on real transcripts (45 days, 2844 turns): 16% of turns run longer than 10 min;
 // a working session that writes nothing for 15 min happens less than once a day (Bash is cut off at 10 min by default).
 export const FINISH_MIN_MS = 10 * 60_000; // a finished turn is announced when it worked at least this long
+const isLong = (s, nowMs) => Boolean(s.finishedAt) && nowMs - s.finishedAt <= KEEP_MS && (s.outcome === "error" || s.turnMs >= FINISH_MIN_MS);
 export const ERROR_MIN_MS = 60_000; // …and one that ended with an API error, after this
 export const SETTLE_MS = 20_000; // idle this long — the turn is over (Claude Code may go on by itself right after a turn)
 export const SILENT_MS = 15 * 60_000; // working, but nothing written for this long
 const BACKGROUND_MS = 60_000; // a subagent's file changed within this time — it is working
 const FINISH_EVENT_MS = 30 * 60_000; // how long session-finished stays raised
+const FINISHED_KEEP_MS = 7 * 24 * 3_600_000; // …and how long the hub is told about a finished turn (it may be one nobody has looked at)
 const KEEP_MS = 12 * 3_600_000; // how long "finished at 14:05" and "the limit has reset" stay on the session
 const AUTO_GRACE_MS = 10 * 60_000; // a session set to continue by itself gets this long after the reset
 const WAKE_GAP_MS = 60_000; // a longer gap between polls — the Mac slept (or the plugin was down): silence is counted anew
@@ -753,7 +755,8 @@ export function subagentsAt(transcript) {
 //   silentSince — working, but nothing was written to its files for SILENT_MS (a question to the human is "waiting", not this)
 //   background  — the turn is over, but the session's subagents or a background shell are still working
 //   settling    — it has just stopped: finished or not is known in SETTLE_MS
-//   finishedAt, turnMs, outcome — the last turn that worked FINISH_MIN_MS or ended with an API error
+//   finishedAt, turnMs, outcome — the last turn that ended (one that ended with an API error — after ERROR_MIN_MS)
+//                 every one goes to the hub; the row and session-finished speak only of a long one (isLong)
 //   limitState  — "on" (stands on a limit) | "over" (the limit has reset, the session still stands); s.limit is dropped when old
 //
 // A background shell: `claude agents` calls such a session "busy" while its session file says "shell" — the turn is over (a dev
@@ -771,8 +774,12 @@ export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {
     t.seenAt = nowMs;
   }
   const seen = new Set();
+  // one session open in two tabs is two processes with their own turns
+  const pids = new Map();
+  for (const s of sessions) pids.set(s.sessionId, (pids.get(s.sessionId) || 0) + 1);
   for (const s of sessions) {
-    seen.add(s.sessionId);
+    const key = pids.get(s.sessionId) > 1 ? `${s.sessionId}|${s.pid}` : s.sessionId;
+    seen.add(key);
     if (!inTerminal(s)) {
       delete s.limit;
       continue;
@@ -787,17 +794,17 @@ export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {
     }
     const changedAt = Number.isFinite(s.statusUpdatedAt) && s.statusUpdatedAt <= nowMs ? s.statusUpdatedAt : null;
     const shell = s.hintStatus === "shell" && s.status !== "waiting";
-    let turn = mem.turns.get(s.sessionId);
+    let turn = mem.turns.get(key);
     if (turn && s.status !== "waiting" && turn.waitFrom) {
       turn.waited += Math.max(0, nowMs - turn.waitFrom);
       turn.waitFrom = null;
     }
     if (shell) s.background = true;
     if (s.status === "busy" && !shell) {
-      if (!turn) mem.turns.set(s.sessionId, (turn = { since: changedAt ?? nowMs, waited: 0, waitFrom: null, idleSince: null, background: false, seenAt: nowMs }));
+      if (!turn) mem.turns.set(key, (turn = { since: changedAt ?? nowMs, waited: 0, waitFrom: null, idleSince: null, background: false, seenAt: nowMs }));
       turn.idleSince = null;
       turn.background = false;
-      mem.finished.delete(s.sessionId);
+      mem.finished.delete(key);
       s.turnAt = turn.since + turn.waited;
       if (s.limit) continue; // standing on a limit is not silence
       let active = Math.max(turn.since, s.writtenAt || 0, changedAt || 0, mem.wakeAt || 0);
@@ -810,20 +817,23 @@ export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {
       s.turnAt = turn.since + turn.waited;
     } else if (turn && (shell || s.status === "idle")) {
       turn.idleSince ??= changedAt !== null && changedAt > turn.since ? changedAt : nowMs;
-      if (s.limit || s.end === "interrupted") mem.turns.delete(s.sessionId);
+      if (s.limit || s.end === "interrupted") mem.turns.delete(key);
       else if (!shell && nowMs - subagents(s.transcript) < BACKGROUND_MS) s.background = turn.background = true;
       else if (nowMs - turn.idleSince < SETTLE_MS) s.settling = true;
       else {
         const at = turn.background ? nowMs : turn.idleSince;
         const ms = Math.max(0, at - turn.since - turn.waited);
         const failed = s.end === "error";
-        if (ms >= (failed ? ERROR_MIN_MS : FINISH_MIN_MS)) mem.finished.set(s.sessionId, { at, ms, outcome: failed ? "error" : null });
-        mem.turns.delete(s.sessionId);
+        if (!failed || ms >= ERROR_MIN_MS) mem.finished.set(key, { at, ms, outcome: failed ? "error" : null });
+        mem.turns.delete(key);
       }
     }
-    const f = mem.finished.get(s.sessionId);
-    if (f && nowMs - f.at > KEEP_MS) mem.finished.delete(s.sessionId);
-    else if (f) Object.assign(s, { finishedAt: f.at, turnMs: f.ms, outcome: f.outcome, justFinished: nowMs - f.at <= FINISH_EVENT_MS });
+    const f = mem.finished.get(key);
+    if (f && nowMs - f.at > FINISHED_KEEP_MS) mem.finished.delete(key);
+    else if (f) {
+      Object.assign(s, { finishedAt: f.at, turnMs: f.ms, outcome: f.outcome });
+      s.justFinished = isLong(s, nowMs) && nowMs - f.at <= FINISH_EVENT_MS;
+    }
   }
   for (const m of [mem.turns, mem.finished]) for (const k of [...m.keys()]) if (!seen.has(k)) m.delete(k);
   return sessions;
@@ -1170,10 +1180,10 @@ function sessionLine(s, nowMs, lang = "ru") {
       text += `, ${L.silent(fmtDurL(nowMs - s.silentSince, lang))}`;
       p.push(`event=session-silent:${s.sessionId}`, "sfimage=bolt.slash", "color=orange");
     } else p.push("sfimage=bolt.fill");
-  } else if (s.background && !s.finishedAt) {
+  } else if (s.background && !isLong(s, nowMs)) {
     text = `${label(s, lang)} — ${L.background}`;
     p.push("sfimage=gearshape");
-  } else if (s.finishedAt) {
+  } else if (isLong(s, nowMs)) {
     const when = clock(s.finishedAt, nowMs, lang);
     text = `${label(s, lang)} — ${s.outcome === "error" ? L.failed(when) : L.finished(when, fmtDurL(s.turnMs, lang))}`;
     if (s.justFinished) p.push(`event=session-finished:${s.sessionId}`);

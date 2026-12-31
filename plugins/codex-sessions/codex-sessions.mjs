@@ -3,7 +3,7 @@
 //
 // <agenthub.title>Codex Сессии</agenthub.title>
 // <agenthub.title lang="en">Codex Sessions</agenthub.title>
-// <agenthub.version>0.2.0</agenthub.version>
+// <agenthub.version>0.2.1</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
 // <agenthub.desc>Живые сессии Codex: кто работает, кто свободен, папка, модель и effort, переход во вкладку</agenthub.desc>
@@ -93,6 +93,7 @@ export const SETTLE_MS = 20_000;
 export const SILENT_MS = 15 * 60_000;
 const FINISH_EVENT_MS = 30 * 60_000;
 const KEEP_MS = 12 * 3_600_000;
+const FINISHED_KEEP_MS = 7 * 24 * 3_600_000; // the hub is told about a finished turn longer: it may be one nobody has looked at
 const WAKE_GAP_MS = 60_000;
 const HEARTBEAT_MS = 60_000; // a frame with activity= is repeated at least this often (docs/extension-points.md: every 2 min)
 
@@ -803,8 +804,9 @@ export function render({ installed, sessions, problems = [] }, nowMs, lang = env
     }
     const l = s.last;
     const ms = l?.startedMs ? workedMs(l.startedMs, l.endedMs) : 0;
-    if (!l || l.aborted || s.limit || ms < FINISH_MIN_MS || nowMs - l.endedMs < SETTLE_MS || nowMs - l.endedMs > KEEP_MS) return {};
-    return { finishedAt: l.endedMs, turnMs: ms };
+    if (!l || l.aborted || s.limit || !l.startedMs || nowMs - l.endedMs < SETTLE_MS || nowMs - l.endedMs > FINISHED_KEEP_MS) return {};
+    // every finished turn goes to the hub; the row and the notification speak of a long one
+    return { finishedAt: l.endedMs, turnMs: ms, long: ms >= FINISH_MIN_MS && nowMs - l.endedMs <= KEEP_MS };
   };
   const turns = new Map(top.map((s) => [s.id, turnOf(s)]));
   const over = fg.filter((s) => turns.get(s.id).over).length;
@@ -837,7 +839,7 @@ export function render({ installed, sessions, problems = [] }, nowMs, lang = env
     if (busyOf(s)) state = `${L.busy}${s.turnStartedMs ? ` · ${minutes(workedMs(s.turnStartedMs, nowMs))}` : ""}${tn.silentSince ? `, ${L.silent(minutes(nowMs - tn.silentSince))}` : ""}`;
     else if (tn.over) state = L.limitOver;
     else if (tn.limit) state = L.limit(tn.limit.until ? clock(tn.limit.until, nowMs) : null);
-    else if (tn.finishedAt) state = L.finished(clock(tn.finishedAt, nowMs), minutes(tn.turnMs));
+    else if (tn.long) state = L.finished(clock(tn.finishedAt, nowMs), minutes(tn.turnMs));
     const tags = [];
     if (isBg(s)) tags.push(L.tagBackground);
     else if (s.kind === "ide") tags.push(L.tagIde);
@@ -857,7 +859,7 @@ export function render({ installed, sessions, problems = [] }, nowMs, lang = env
     if (tn.silentSince) p.push(`event=session-silent:${s.id}`, "sfimage=bolt.slash", "color=orange");
     else if (tn.over) p.push("status=wait", `event=session-limit-over:${Math.round(tn.limit.until / 60_000)}`, "sfimage=hourglass", "color=orange");
     else if (tn.limit) p.push("sfimage=hourglass");
-    else if (tn.finishedAt) p.push(...(nowMs - tn.finishedAt <= FINISH_EVENT_MS ? [`event=session-finished:${s.id}`] : []), "sfimage=checkmark.circle");
+    else if (tn.long) p.push(...(nowMs - tn.finishedAt <= FINISH_EVENT_MS ? [`event=session-finished:${s.id}`] : []), "sfimage=checkmark.circle");
     else p.push(busyOf(s) ? "sfimage=bolt.fill" : isBg(s) ? "sfimage=gearshape" : "sfimage=moon");
     out.push(`${clean(`${name} — ${state}${tags.length ? ` · ${tags.join(" · ")}` : ""}`, 160)} | ${p.join(" ")}`);
     if (s.cwd) out.push(`--${clean(L.folder(homeShort(s.cwd, home)), 120)}`);

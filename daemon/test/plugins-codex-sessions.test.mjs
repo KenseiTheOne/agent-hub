@@ -520,6 +520,8 @@ test("codex-sessions: the frame — finished, silent, on a limit and after it; r
   assert.deepEqual([row(done).params.sessionStatus, row(done).params.sessionFinishedAt, row(done).params.sessionTurnMs], ["idle", new Date(NOW - 8 * MIN).toISOString(), String(42 * MIN)]);
   assert.deepEqual(done.activity, [], "checked, quiet");
   for (const o of [{ last: { ...last, aborted: true } }, { last: { ...last, startedMs: NOW - 15 * MIN } }, { last: { ...last, endedMs: NOW - 5000 } }]) assert.equal(row(frame([S(ID.tab, "a", o)])).title, "a — idle");
+  const short = row(frame([S(ID.tab, "a", { last: { ...last, startedMs: NOW - 15 * MIN } })]));
+  assert.deepEqual([short.params.sessionTurnMs, short.event ?? null], [String(7 * MIN), null], "a short one goes to the hub without an event");
   assert.equal(row(frame([S(ID.tab, "a", { last })], { now: NOW + 40 * MIN })).event, undefined, "the event lasts half an hour");
 
   const busy = { busy: true, turnStartedMs: NOW - 30 * MIN };
