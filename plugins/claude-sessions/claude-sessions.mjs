@@ -3,7 +3,7 @@
 //
 // <agenthub.title>Claude Code Сессии</agenthub.title>
 // <agenthub.title lang="en">Claude Code Sessions</agenthub.title>
-// <agenthub.version>0.6.1</agenthub.version>
+// <agenthub.version>0.6.2</agenthub.version>
 // <agenthub.author.name>Kensei</agenthub.author.name>
 // <agenthub.author.github>KenseiTheOne</agenthub.author.github>
 // <agenthub.desc>Сессии Claude Code по вкладкам терминала: кто работает, кто ждёт вас, кто оборвался</agenthub.desc>
@@ -59,9 +59,8 @@ const RECENT_MS = 2 * 3_600_000;
 export const FINISH_MIN_MS = 10 * 60_000; // a finished turn is announced when it worked at least this long
 const isLong = (s, nowMs) => Boolean(s.finishedAt) && nowMs - s.finishedAt <= KEEP_MS && (s.outcome === "error" || s.turnMs >= FINISH_MIN_MS);
 export const ERROR_MIN_MS = 60_000; // …and one that ended with an API error, after this
-export const SETTLE_MS = 20_000; // idle this long — the turn is over (Claude Code may go on by itself right after a turn)
+export const SETTLE_MS = 20_000; // idle this long — time to notify (Claude Code may go on by itself right after a turn)
 export const SILENT_MS = 15 * 60_000; // working, but nothing written for this long
-const BACKGROUND_MS = 60_000; // a subagent's file changed within this time — it is working
 const FINISH_EVENT_MS = 30 * 60_000; // how long session-finished stays raised
 const FINISHED_KEEP_MS = 7 * 24 * 3_600_000; // …and how long the hub is told about a finished turn (it may be one nobody has looked at)
 const KEEP_MS = 12 * 3_600_000; // how long "finished at 14:05" and "the limit has reset" stay on the session
@@ -349,7 +348,7 @@ export function loadMemory(path) {
     for (const [k, v] of pairs(j.lastBusy)) if (v && Number.isInteger(v.pid)) mem.lastBusy.set(k, { ...v, sessionId: k, seenAt: Number.isFinite(v.seenAt) ? v.seenAt : fileAt });
     for (const [k, v] of pairs(j.died)) if (v && typeof v === "object" && Number.isFinite(v.at)) mem.died.set(k, { ...v, sessionId: k, pid: Number.isInteger(v.pid) ? v.pid : null });
     const ms = (v) => (Number.isFinite(v) && v > 0 ? v : null);
-    for (const [k, v] of pairs(j.turns)) if (v && ms(v.since)) mem.turns.set(k, { since: v.since, waited: ms(v.waited) ?? 0, waitFrom: ms(v.waitFrom), idleSince: ms(v.idleSince), background: v.background === true, seenAt: ms(v.seenAt) });
+    for (const [k, v] of pairs(j.turns)) if (v && ms(v.since)) mem.turns.set(k, { since: v.since, waited: ms(v.waited) ?? 0, waitFrom: ms(v.waitFrom), idleSince: ms(v.idleSince), seenAt: ms(v.seenAt) });
     for (const [k, v] of pairs(j.finished)) if (v && ms(v.at) && Number.isFinite(v.ms)) mem.finished.set(k, { at: v.at, ms: v.ms, outcome: v.outcome === "error" ? "error" : null });
     for (const k of Array.isArray(j.gone) ? j.gone : []) if (typeof k === "string" && UUID_RE.test(k)) mem.gone.add(k);
   } catch {}
@@ -393,12 +392,14 @@ const modelName = (v) => {
 // piece). For "limit": limitAt, limitUntil (quotaLimits.resetsAt, null — the record has none), limitAuto — whether Claude Code
 // said it continues by itself (true), won't (false) or said nothing (null): its own system/informational line. auto — that
 // line seen without a limit record in this piece (the record was in an earlier one).
+// closed — the newest record can be the last of a turn: an answer, Esc, an error, the summary after /compact; false — a prompt, a tool
+// call or its result: the ending is not written yet, or never will be (Esc before the first word takes the prompt back silently).
 const INTERRUPTED = "[Request interrupted by user";
 const AUTO_ON_RE = /set to continue automatically/i;
 const AUTO_OFF_RE = /will not resume on its own|automatic continue was turned off/i;
 const RESUMED_RE = /continuing (?:automatically|now|shortly)/i;
 const isLimit = (o) => o.apiError === "usage_limit_reached" || o.apiError === "model_requires_usage_credits";
-const newEnd = () => ({ end: null, limitAt: null, limitUntil: null, limitAuto: null, auto: undefined, open: true });
+const newEnd = () => ({ end: null, limitAt: null, limitUntil: null, limitAuto: null, auto: undefined, closed: null, open: true });
 // One record, from the end of the file backwards; e.open — whether earlier records still matter.
 function noteEnd(e, o) {
   if (o.isSidechain === true) return;
@@ -407,7 +408,7 @@ function noteEnd(e, o) {
     if (e.auto !== undefined) return;
     if (AUTO_ON_RE.test(c)) e.auto = true;
     else if (AUTO_OFF_RE.test(c)) e.auto = false;
-    else if (RESUMED_RE.test(c) && e.end === null) Object.assign(e, { end: "ok", open: false });
+    else if (RESUMED_RE.test(c) && e.end === null) Object.assign(e, { end: "ok", closed: false, open: false });
     if (e.end === "limit" && e.auto !== undefined) Object.assign(e, { limitAuto: e.auto, open: false });
     return;
   }
@@ -419,8 +420,12 @@ function noteEnd(e, o) {
     }
     if (o.isApiErrorMessage && isLimit(o)) {
       const sec = o.quotaLimits?.resetsAt;
-      Object.assign(e, { end: "limit", limitAt: Date.parse(tsOf(o)) || null, limitUntil: Number.isFinite(sec) && sec > 0 ? sec * 1000 : null, limitAuto: e.auto ?? null, open: e.auto === undefined });
-    } else Object.assign(e, { end: o.isApiErrorMessage ? "error" : "ok", open: false });
+      Object.assign(e, { end: "limit", limitAt: Date.parse(tsOf(o)) || null, limitUntil: Number.isFinite(sec) && sec > 0 ? sec * 1000 : null, limitAuto: e.auto ?? null, closed: true, open: e.auto === undefined });
+    } else {
+      const why = o.message?.stop_reason;
+      const calls = Array.isArray(o.message?.content) && o.message.content.some((b) => b?.type === "tool_use");
+      Object.assign(e, { end: o.isApiErrorMessage ? "error" : "ok", closed: Boolean(o.isApiErrorMessage) || !(calls || why === "tool_use" || why === "pause_turn"), open: false });
+    }
     return;
   }
   if (o.type !== "user" || e.end !== null) return;
@@ -428,12 +433,13 @@ function noteEnd(e, o) {
   const text = typeof c === "string" ? c : Array.isArray(c) && c[0]?.type === "text" && typeof c[0].text === "string" ? c[0].text : "";
   // local commands (/usage, /rate-limit-options…, !command) say nothing about the turn; another model lifts a model's limit
   if (/^<(?:local-command|command|bash)-/.test(text)) {
-    if (MODEL_CMD_RE.test(text)) Object.assign(e, { end: "ok", open: false });
+    if (MODEL_CMD_RE.test(text)) Object.assign(e, { end: "ok", closed: true, open: false });
     return;
   }
-  Object.assign(e, { end: text.startsWith(INTERRUPTED) ? "interrupted" : "ok", open: false });
+  const esc = text.startsWith(INTERRUPTED);
+  Object.assign(e, { end: esc ? "interrupted" : "ok", closed: esc || o.isCompactSummary === true, open: false });
 }
-const endOf = (e) => ({ end: e.end, limitAt: e.limitAt, limitUntil: e.limitUntil, limitAuto: e.limitAuto, ...(e.end === null && e.auto !== undefined ? { auto: e.auto } : {}) });
+const endOf = (e) => ({ end: e.end, limitAt: e.limitAt, limitUntil: e.limitUntil, limitAuto: e.limitAuto, closed: e.closed, ...(e.end === null && e.auto !== undefined ? { auto: e.auto } : {}) });
 
 export function scanTail(text, { fromStart = false } = {}) {
   const lines = String(text).split("\n");
@@ -510,9 +516,9 @@ export function scanTail(text, { fromStart = false } = {}) {
 // The turn's end after an appended piece: what the piece says, otherwise the previous state; a limit hit again without a notice
 // of its own keeps the previous limit's answer, and a notice that came without its record belongs to the previous limit.
 function mergeEnd(r, keep) {
-  const was = { end: keep.end ?? null, limitAt: keep.limitAt ?? null, limitUntil: keep.limitUntil ?? null, limitAuto: keep.limitAuto ?? null };
+  const was = { end: keep.end ?? null, limitAt: keep.limitAt ?? null, limitUntil: keep.limitUntil ?? null, limitAuto: keep.limitAuto ?? null, closed: keep.closed ?? null };
   if (r.end === null) return was.end === "limit" && r.auto !== undefined ? { ...was, limitAuto: r.auto } : was;
-  const now = { end: r.end, limitAt: r.limitAt, limitUntil: r.limitUntil, limitAuto: r.limitAuto };
+  const now = { end: r.end, limitAt: r.limitAt, limitUntil: r.limitUntil, limitAuto: r.limitAuto, closed: r.closed ?? null };
   return now.end === "limit" && now.limitAuto === null && was.end === "limit" ? { ...now, limitAuto: was.limitAuto } : now;
 }
 
@@ -639,6 +645,7 @@ export function loadEffortCache(path) {
         limitAt: num(v.r.limitAt),
         limitUntil: num(v.r.limitUntil),
         limitAuto: v.r.limitAuto === true || v.r.limitAuto === false ? v.r.limitAuto : null,
+        closed: v.r.closed === true || v.r.closed === false ? v.r.closed : null,
       };
       // an older cache doesn't know the model or the turn's end: size 0 — the next poll re-reads the tail (ultracode carries over from r)
       cache.results.set(e[0], { path: v.path, size: old ? 0 : v.size, mtimeMs: old ? 0 : v.mtimeMs, r });
@@ -698,7 +705,7 @@ export function attachEffort(sessions, { home = homedir(), cache, nowMs = Date.n
       try {
         r = effortOfFile(path, st.size, prev);
       } catch {
-        r = { effort: null, effortSource: null, ultracode: null, at: null, decided: false, model: null, modelSource: null, modelAt: null, modelDecided: false, end: null, limitAt: null, limitUntil: null, limitAuto: null };
+        r = { effort: null, effortSource: null, ultracode: null, at: null, decided: false, model: null, modelSource: null, modelAt: null, modelDecided: false, end: null, limitAt: null, limitUntil: null, limitAuto: null, closed: null };
       }
       cache.results.set(s.sessionId, { path, size: st.size, mtimeMs: st.mtimeMs, r });
     }
@@ -712,6 +719,7 @@ export function attachEffort(sessions, { home = homedir(), cache, nowMs = Date.n
     s.transcript = path;
     s.writtenAt = st.mtimeMs;
     s.end = r.end ?? null;
+    s.endUnsaid = r.closed === false;
     s.workCwd = r.cwd ?? null;
     if (r.end === "limit") s.limit = { at: r.limitAt ?? null, until: r.limitUntil ?? null, auto: r.limitAuto ?? null };
   }
@@ -753,14 +761,16 @@ export function subagentsAt(transcript) {
 //   turnAt      — a working or waiting session: when the turn began, moved forward by the time it waited for the human and the
 //                 time the Mac slept
 //   silentSince — working, but nothing was written to its files for SILENT_MS (a question to the human is "waiting", not this)
-//   background  — the turn is over, but the session's subagents or a background shell are still working
-//   settling    — it has just stopped: finished or not is known in SETTLE_MS
-//   finishedAt, turnMs, outcome — the last turn that ended (one that ended with an API error — after ERROR_MIN_MS)
+//   background  — the turn is over, but a background shell still works
+//   finishedAt, turnMs, outcome — the last turn that ended (one that ended with an API error — after ERROR_MIN_MS), at once;
 //                 every one goes to the hub; the row and session-finished speak only of a long one (isLong)
+//   justFinished — session-finished is raised: SETTLE_MS after the end of a long turn
 //   limitState  — "on" (stands on a limit) | "over" (the limit has reset, the session still stands); s.limit is dropped when old
 //
 // A background shell: `claude agents` calls such a session "busy" while its session file says "shell" — the turn is over (a dev
-// server may run for days), so it is announced and closed at once. Subagents are the turn's own work: it goes on until they stop.
+// server may run for days), so it is announced and closed at once. Subagents and workflows are the turn's own
+// work: Claude Code says "busy" until the last of them stops, so its "idle" is taken at its word (checked against the status
+// it reports to the terminal, 2.1.358). Their files say nothing more: they are written to for a moment after the end.
 export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {}) {
   const first = mem.polledAt === null;
   const gap = first ? 0 : nowMs - mem.polledAt;
@@ -770,7 +780,7 @@ export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {
     // the plugin was down: whether this is still the same turn can't be told
     if (first && nowMs - (t.seenAt ?? 0) > 2 * WAKE_GAP_MS) mem.turns.delete(id);
     // the Mac slept: nobody worked (a session waiting for the human counts this time itself)
-    else if (gap > WAKE_GAP_MS && !t.waitFrom) t.waited += gap;
+    else if (gap > WAKE_GAP_MS && !t.waitFrom && !t.idleSince) t.waited += gap;
     t.seenAt = nowMs;
   }
   const seen = new Set();
@@ -801,9 +811,8 @@ export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {
     }
     if (shell) s.background = true;
     if (s.status === "busy" && !shell) {
-      if (!turn) mem.turns.set(key, (turn = { since: changedAt ?? nowMs, waited: 0, waitFrom: null, idleSince: null, background: false, seenAt: nowMs }));
+      if (!turn) mem.turns.set(key, (turn = { since: changedAt ?? nowMs, waited: 0, waitFrom: null, idleSince: null, seenAt: nowMs }));
       turn.idleSince = null;
-      turn.background = false;
       mem.finished.delete(key);
       s.turnAt = turn.since + turn.waited;
       if (s.limit) continue; // standing on a limit is not silence
@@ -814,25 +823,28 @@ export function trackTurns(sessions, mem, nowMs, { subagents = subagentsAt } = {
       if (!turn) continue;
       turn.waitFrom ??= Math.max(turn.since, s.waitingSince || nowMs);
       turn.idleSince = null;
+      mem.finished.delete(key);
       s.turnAt = turn.since + turn.waited;
     } else if (turn && (shell || s.status === "idle")) {
-      turn.idleSince ??= changedAt !== null && changedAt > turn.since ? changedAt : nowMs;
-      if (s.limit || s.end === "interrupted") mem.turns.delete(key);
-      else if (!shell && nowMs - subagents(s.transcript) < BACKGROUND_MS) s.background = turn.background = true;
-      else if (nowMs - turn.idleSince < SETTLE_MS) s.settling = true;
-      else {
-        const at = turn.background ? nowMs : turn.idleSince;
-        const ms = Math.max(0, at - turn.since - turn.waited);
-        const failed = s.end === "error";
-        if (!failed || ms >= ERROR_MIN_MS) mem.finished.set(key, { at, ms, outcome: failed ? "error" : null });
-        mem.turns.delete(key);
+      // it has stopped: finished right away; only the notification waits for SETTLE_MS, and work within that time takes it back
+      if (!turn.idleSince) {
+        turn.idleSince = changedAt !== null && changedAt > turn.since ? changedAt : nowMs;
+        // it ended just before the Mac slept: the sleep after the end is not in the turn, so it is not taken off either
+        if (!first && gap > WAKE_GAP_MS) turn.waited -= Math.min(gap, nowMs - turn.idleSince);
       }
+      const ms = Math.max(0, turn.idleSince - turn.since - turn.waited);
+      const failed = s.end === "error";
+      const over = s.limit || s.end === "interrupted";
+      // no ending in the transcript: it comes a moment after the status, and the next poll sees it — or the prompt was taken back
+      if (over || s.endUnsaid || (failed && ms < ERROR_MIN_MS)) mem.finished.delete(key);
+      else mem.finished.set(key, { at: turn.idleSince, ms, outcome: failed ? "error" : null });
+      if (over || nowMs - turn.idleSince >= SETTLE_MS) mem.turns.delete(key);
     }
     const f = mem.finished.get(key);
     if (f && nowMs - f.at > FINISHED_KEEP_MS) mem.finished.delete(key);
     else if (f) {
       Object.assign(s, { finishedAt: f.at, turnMs: f.ms, outcome: f.outcome });
-      s.justFinished = isLong(s, nowMs) && nowMs - f.at <= FINISH_EVENT_MS;
+      s.justFinished = !mem.turns.has(key) && isLong(s, nowMs) && nowMs - f.at <= FINISH_EVENT_MS;
     }
   }
   for (const m of [mem.turns, mem.finished]) for (const k of [...m.keys()]) if (!seen.has(k)) m.delete(k);
@@ -1158,7 +1170,6 @@ function sessionLine(s, nowMs, lang = "ru") {
   if (s.silentSince) p.push(`sessionSilentSince=${iso(s.silentSince)}`);
   if (s.finishedAt) p.push(`sessionFinishedAt=${iso(s.finishedAt)}`, `sessionTurnMs=${Math.round(s.turnMs)}`);
   if (s.finishedAt && s.outcome) p.push(`sessionOutcome=${s.outcome}`);
-  if (s.settling) p.push(`sessionSettling=true`);
   if (s.background) p.push("sessionBackground=true");
   if (s.limit) p.push(`sessionLimitUntil=${s.limit.until ? iso(s.limit.until) : "unknown"}`);
   if (s.limit && s.limit.auto !== null) p.push(`sessionLimitAuto=${s.limit.auto}`);

@@ -11,11 +11,12 @@
 // an operation runs the bridge is asked which tab holds the process's controlling terminal (find-surface: `cmux tree`,
 // only the tab's and the workspace's ids come back). The process environment is never read.
 //
-// How to execute: the daemon has no access to the cmux socket (by design) — every operation is executed by the cmux bridge
-// in a pinned cmux tab (bridge/agenthub-bridge.mjs, an allowlist): surface.focus, send-key escape, new-workspace, read-screen
+// How to execute: through the channel of the actions service (lib/services/actions.mjs). cmux by default answers only processes
+// started in its tabs, so the operations run in the cmux bridge in a pinned tab (bridge/agenthub-bridge.mjs); when cmux
+// answers the hub itself ("Automation mode"), the channel runs the same operations directly. The allowlist (_cmux.mjs): surface.focus, send-key escape, new-workspace, read-screen
 // (only the input field flags {promptFound, promptEmpty, busy} come back), send-text (the bridge checks the field itself before
-// typing and before Enter), find-surface. The bridge is this adapter's internal detail: without it every operation answers
-// bridge-offline.
+// typing and before Enter), find-surface. All of it is this adapter's internal detail: with neither way every
+// operation answers bridge-offline.
 
 import { existsSync } from "node:fs";
 import { bridgeOf, cfgOf, findSurface, readCmuxSessions, UUID_RE } from "../primitives/_actions-support.mjs";
@@ -163,7 +164,7 @@ function mapError(e) {
   return e || "bridge-failed";
 }
 
-// Whether the terminal is available right now (before confirmation and switching): the bridge is connected. → { ok } | { error }
+// Whether the terminal is available right now (before confirmation and switching): cmux answers, directly or through the bridge. → { ok } | { error }
 export function available(facts) {
   return online(facts) ? { ok: true } : { error: "bridge-offline" };
 }

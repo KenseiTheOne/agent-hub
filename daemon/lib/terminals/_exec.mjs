@@ -15,14 +15,16 @@ export const LAUNCH_SH = join(REPO_DIR, "bridge", "launch.sh");
 
 export const EXEC_TIMEOUT_MS = 8_000;
 
-// → Promise<{ code, stdout, timedOut }>
-export function realExec(file, args, { timeoutMs = EXEC_TIMEOUT_MS } = {}) {
+// env — added to the environment (undefined takes a variable away). Node kills the tool both when its time is up and when it
+// prints more than maxBuffer: tooLarge tells them apart. → Promise<{ code, stdout, timedOut, tooLarge? }>
+export function realExec(file, args, { timeoutMs = EXEC_TIMEOUT_MS, env: more = {} } = {}) {
   return new Promise((res) => {
-    const env = { ...process.env };
+    const env = { ...process.env, ...more };
     delete env.NODE_OPTIONS;
     execFile(file, args, { timeout: timeoutMs, env, maxBuffer: 1024 * 1024 }, (err, stdout) => {
       const code = err ? (typeof err.code === "number" ? err.code : -1) : 0;
-      res({ code, stdout: String(stdout ?? ""), timedOut: Boolean(err?.killed) });
+      const tooLarge = err?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
+      res({ code, stdout: String(stdout ?? ""), timedOut: Boolean(err?.killed) && !tooLarge, ...(tooLarge ? { tooLarge } : {}) });
     });
   });
 }

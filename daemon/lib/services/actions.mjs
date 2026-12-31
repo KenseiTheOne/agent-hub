@@ -1,10 +1,13 @@
-// actions service (stage 5): the channel to the cmux bridge (the cmux terminal adapter's internal detail, lib/terminals/cmux.mjs),
+// actions service (stage 5): the channel to cmux — direct, when cmux lets the hub in, otherwise through the bridge (the cmux terminal adapter's internal detail, lib/terminals/cmux.mjs),
 // tracking of launched sessions (session.launch, any terminal) and facts for action primitives.
 //
 // Facts:
 //   actions.config  — merged config.actions settings (cmux file, session launch) — needed by primitives' verifyFacts;
 //   bridge.channel  — the channel to the bridge (call/online/status); bridge routes are in lib/routes/bridge.mjs;
-//   bridge.online   — whether the bridge is connected right now.
+//   bridge.online   — whether operations on cmux tabs can run right now, either way.
+//
+// Direct: cmux answers any process of this user when its Socket Control Mode says so ("Automation mode"). The hub asks its
+// socket now and then (askCmux) and, while it answers, runs the same operations itself; the bridge is not needed then.
 //
 // The bridge protocol is long polling: the bridge (bridge class) sends POST /bridge/hello, then GET /bridge/next?wait=…,
 // runs an allowlisted operation and replies POST /bridge/result/:id. An operation the bridge didn't pick up
@@ -16,6 +19,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { actionsConfig, readCmuxSessions, UUID_RE } from "../primitives/_actions-support.mjs";
 import { liveStateDir, samePath } from "../platform.mjs";
+import { askCmux, DEFAULT_CMUX, execDirect, runOp } from "../terminals/_cmux.mjs";
 
 export const name = "actions";
 
@@ -26,6 +30,9 @@ export const name = "actions";
 export const BRIDGE_OPS = ["surface.focus", "send-key", "new-workspace", "read-screen", "send-text", "find-surface"];
 
 const channels = new Set();
+// How often cmux is asked whether it answers the hub itself: the setting is switched while both are running.
+const ASK_EVERY_MS = 15_000;
+const ASK_AGAIN_MS = 1_000;
 // Margin before the daemon's wait ends after which the bridge no longer presses Enter for send-text: one cmux call (10 s) plus a second.
 const ENTER_MARGIN_MS = 11_000;
 // For a call with a hard deadline: how long before the daemon's wait ends the bridge must be done with cmux (time for its
@@ -44,6 +51,10 @@ export class BridgeChannel {
     this.pending = new Map(); // id → {op, resolve, started, timers}
     this.late = new Map(); // id → {op, sessionId, surfaceId, at}: handed to the bridge but no reply arrived in time (bridge-op-late)
     this.active = null; // {pid, startSec, version, since, lastSeen}
+    this.cmux = { cli: opts.cmux?.cli || DEFAULT_CMUX, sockets: opts.cmux?.sockets, askTimeoutMs: opts.cmux?.askTimeoutMs };
+    this.direct = null; // {socket, since}: cmux answers the hub itself
+    this.turn = Promise.resolve(); // direct operations go one at a time, like the bridge's…
+    this.directRuns = 0; // …and never together with one of the bridge's, when the way changes in between
     this.timers = new Set();
     this.closed = false;
   }
@@ -63,11 +74,42 @@ export class BridgeChannel {
     this.timers.delete(t);
   }
 
-  online() {
+  bridgeOnline() {
     return Boolean(this.active) && !this.closed && Date.now() - this.active.lastSeen < this.staleMs;
   }
+  // Operations can run: cmux answers the hub itself, or the bridge is connected.
+  online() {
+    return !this.closed && (Boolean(this.direct) || this.bridgeOnline());
+  }
   status() {
-    return this.online() ? { online: true, pid: this.active.pid, version: this.active.version, since: this.active.since } : { online: false };
+    if (!this.online()) return { online: false, direct: false };
+    if (this.direct) return { online: true, direct: true, since: this.direct.since };
+    return { online: true, direct: false, pid: this.active.pid, version: this.active.version, since: this.active.since };
+  }
+
+  // Ask cmux whether it answers the hub itself. One question at a time.
+  ask() {
+    this.asking ??= askCmux(this.ctx.facts, { sockets: this.cmux.sockets, cli: this.cmux.cli, timeoutMs: this.cmux.askTimeoutMs })
+      .catch(() => ({ state: "off" }))
+      .then((r) => {
+        this.asking = null;
+        if (this.closed) return;
+        const was = this.direct;
+        // a busy cmux is not a closed one: asked once more before the buttons go grey
+        if (r.state === "slow" && was && !this.slow) {
+          this.slow = true;
+          this.timer(() => this.ask(), ASK_AGAIN_MS);
+          return;
+        }
+        this.slow = false;
+        this.direct = r.state === "open" ? { socket: r.socket, since: was?.since ?? Date.now() } : null;
+        if (Boolean(was) === Boolean(this.direct)) return;
+        this.ctx.journal.write({ type: "cmux-direct", on: Boolean(this.direct), why: r.state });
+        // the bridge may be there as well: then operations go on, only the way changes
+        if (this.online()) this.ctx.emit({ type: "bridge.connected", pid: this.direct ? null : this.active.pid, direct: Boolean(this.direct) });
+        else this.ctx.emit({ type: "bridge.disconnected", pid: null, reason: "direct-off" });
+      });
+    return this.asking;
   }
 
   isActive(peer) {
@@ -76,7 +118,7 @@ export class BridgeChannel {
 
   // POST /bridge/hello
   hello(peer, body) {
-    if (this.online() && !this.isActive(peer)) {
+    if (this.bridgeOnline() && !this.isActive(peer)) {
       this.ctx.journal.write({ type: "bridge-busy", bridgePid: peer?.pid, activePid: this.active.pid });
       return { status: 409, body: { error: "bridge:busy" } };
     }
@@ -87,7 +129,7 @@ export class BridgeChannel {
     this.wasOnline = true;
     if (fresh) {
       this.ctx.journal.write({ type: "bridge-hello", bridgePid: peer?.pid, version });
-      this.ctx.emit({ type: "bridge.connected", pid: peer?.pid ?? null });
+      if (!this.direct) this.ctx.emit({ type: "bridge.connected", pid: peer?.pid ?? null });
     }
     return { status: 200, body: { ok: true, ops: BRIDGE_OPS, maxWaitMs: this.maxWaitMs } };
   }
@@ -98,7 +140,7 @@ export class BridgeChannel {
     this.active = null;
     this.wasOnline = false;
     this.ctx.journal.write({ type: "bridge-bye", bridgePid: peer?.pid });
-    this.ctx.emit({ type: "bridge.disconnected", pid: peer?.pid ?? null });
+    if (!this.direct) this.ctx.emit({ type: "bridge.disconnected", pid: peer?.pid ?? null });
     for (const w of this.waiters.splice(0)) w.done(null);
     return { status: 200, body: { ok: true } };
   }
@@ -110,7 +152,7 @@ export class BridgeChannel {
     if (this.wasOnline === false) {
       // the bridge polls again after a pause longer than staleMs — online again
       this.wasOnline = true;
-      this.ctx.emit({ type: "bridge.connected", pid: peer?.pid ?? null, reason: "resumed" });
+      if (!this.direct) this.ctx.emit({ type: "bridge.connected", pid: peer?.pid ?? null, reason: "resumed" });
     }
     // while the hub is paused handOut drops operations and hands out nothing — take the next one
     while (this.queue.length) {
@@ -155,7 +197,50 @@ export class BridgeChannel {
     return { status: 200, body: { op } };
   }
 
-  // An operation for the bridge → Promise<{ok, code?, error?, workspaceId?, surfaceId?}>. Never throws.
+  // An operation the hub runs itself: the allowlist and the checks are the bridge's (runOp), and so is the time: started no
+  // later than pickupMs from now, no cmux command after the end of the wait. Never throws.
+  async callDirect(op, { pickupMs, resultMs }) {
+    const { socket } = this.direct;
+    const started = Date.now();
+    const until = started + pickupMs + resultMs;
+    const full = { ...op, expiresAt: started + pickupMs, deadline: until };
+    if (op.op === "send-text") full.enterBy = until - Math.min(ENTER_MARGIN_MS, Math.floor((pickupMs + resultMs) / 2));
+    this.directRuns++;
+    const mine = this.turn.then(async () => {
+      await Promise.all([...this.pending.values()].map((p) => p.done));
+      if (this.closed) return { ok: false, error: "bridge-offline" };
+      // the pause may have come while the operation waited for its turn
+      if (this.ctx.estop?.()) return { ok: false, error: "estop" };
+      return runOp(full, { cmux: this.cmux.cli, launchDir: actionsConfig(this.ctx.config).launchDir, exec: execDirect(this.ctx.facts, socket), now: Date.now() });
+    });
+    this.turn = mine.catch(() => {});
+    let res;
+    try {
+      res = await mine;
+    } catch {
+      res = { ok: false, error: "cmux-failed" };
+    }
+    this.directRuns--;
+    if (res.error === "expired" || res.error === "deadline") res = { ...res, error: "cmux-timeout" };
+    this.ctx.journal.write({
+      type: "bridge-op",
+      op: op.op,
+      direct: true,
+      surfaceId: op.surfaceId ?? res.surfaceId,
+      workspaceId: op.workspaceId || res.workspaceId,
+      sessionId: op.sessionId,
+      ok: Boolean(res.ok),
+      code: res.code ?? null,
+      error: res.error ?? null,
+      ms: Date.now() - started,
+    });
+    this.ctx.emit({ type: "bridge.op", op: op.op, ok: Boolean(res.ok), error: res.error ?? null });
+    // cmux has quit or no longer lets the hub in: find out now, not at the next question
+    if (res.error === "cmux-failed") this.ask();
+    return res;
+  }
+
+  // An operation on a cmux tab → Promise<{ok, code?, error?, workspaceId?, surfaceId?}>. Never throws.
   // deadline: true — the operation carries the moment the daemon stops waiting for it (a little earlier): the bridge starts
   // no cmux command after it and cuts a running one at it, so no key is pressed once the caller was told "timed out".
   // For calls with a shortened wait (the second call of an operation that shares one window): there the usual margins —
@@ -171,6 +256,8 @@ export class BridgeChannel {
       this.ctx.journal.write({ type: "bridge-op", op: op.op, ok: false, error: "estop" });
       return Promise.resolve({ ok: false, error: "estop" });
     }
+    if (this.direct) return this.callDirect(op, { pickupMs, resultMs });
+    if (this.directRuns) return this.turn.then(() => this.call(op, { pickupMs, resultMs, deadline }));
     const id = randomBytes(8).toString("hex");
     const full = { ...op, id, expiresAt: Date.now() + pickupMs };
     if (deadline) full.deadline = Date.now() + pickupMs + resultMs - Math.min(DEADLINE_MARGIN_MS, Math.floor((pickupMs + resultMs) / 10));
@@ -178,8 +265,10 @@ export class BridgeChannel {
     // (the margin is the time of one cmux call, no more than half of the wait)
     if (op.op === "send-text") full.enterBy = Date.now() + pickupMs + resultMs - Math.min(ENTER_MARGIN_MS, Math.floor((pickupMs + resultMs) / 2));
     const started = Date.now();
+    let settle;
+    const done = new Promise((r) => (settle = r));
     return new Promise((resolve) => {
-      const p = { op: full, started, delivered: false };
+      const p = { op: full, started, delivered: false, done };
       const finish = (res) => {
         if (!this.pending.has(id)) return;
         this.pending.delete(id);
@@ -200,6 +289,7 @@ export class BridgeChannel {
           ms: Date.now() - started,
         });
         this.ctx.emit({ type: "bridge.op", op: full.op, ok: Boolean(res.ok), error: res.error ?? null });
+        settle();
         resolve(res);
       };
       p.finish = finish;
@@ -363,6 +453,7 @@ export async function start(ctx) {
     const home = ctx.config.paths?.home || null;
     return {
       online: Boolean(st.online),
+      direct: Boolean(st.direct),
       since: st.online && st.since ? new Date(st.since).toISOString() : null,
       version: st.online ? st.version || null : null,
       command: (ctx.config.peer?.bridgePaths || [])[0] || null,
@@ -373,17 +464,20 @@ export async function start(ctx) {
   sweepLaunchDir(ctx);
   // A bridge that stopped polling without bye (tab closed, process killed) goes offline after staleMs; the shell learns
   // about it via the bridge.disconnected event (reason: stale), to grey out "Go to tab" without polling /state.
-  channel.wasOnline = channel.online();
+  channel.wasOnline = channel.bridgeOnline();
   const watch = setInterval(() => {
-    const now = channel.online();
+    const now = channel.bridgeOnline();
     if (channel.wasOnline && !now && channel.active) {
       ctx.journal.write({ type: "bridge-stale", bridgePid: channel.active.pid });
-      ctx.emit({ type: "bridge.disconnected", pid: channel.active.pid ?? null, reason: "stale" });
+      if (!channel.direct) ctx.emit({ type: "bridge.disconnected", pid: channel.active.pid ?? null, reason: "stale" });
     }
     channel.wasOnline = now;
   }, opts.watchMs ?? 5_000);
   watch.unref?.();
   channel.watch = watch;
+  channel.ask();
+  channel.asks = setInterval(() => channel.ask(), opts.askMs ?? ASK_EVERY_MS);
+  channel.asks.unref?.();
   const onEstop = (ev) => {
     if (ev?.on) channel.dropQueued("estop");
   };
@@ -396,6 +490,7 @@ export async function stop(ctx) {
   for (const ch of [...channels]) {
     if (ctx && ch.ctx !== ctx) continue;
     clearInterval(ch.watch);
+    clearInterval(ch.asks);
     ch.offEstop?.();
     ch.close();
     channels.delete(ch);

@@ -237,11 +237,12 @@ extension HubStore {
             if type.hasPrefix("plugins."), managerVisible { Task { [weak self] in await self?.loadRegistry() } }
             // an own plugin request or an own plugin folder changed: the popover shows requests even without the manager
             else if type == "plugins.own-request" || type == "plugins.own" { Task { [weak self] in await self?.loadRegistry() } }
-            // the cmux bridge connected / disconnected (bye or stopped polling) — "Go to tab" buttons of cmux sessions follow it right away
+            // cmux is reachable / not (directly or through the bridge) — "Go to tab" buttons of cmux sessions follow it right away
             if type == "bridge.connected" || type == "bridge.disconnected" {
                 let on = type == "bridge.connected"
                 if state?.bridge == nil { state?.bridge = BridgeInfo(online: on) }
                 state?.bridge?.online = on
+                state?.bridge?.direct = on && data["direct"]?.boolValue == true
                 if on { state?.bridge?.since = ISODate.string(Date()) } else { state?.bridge?.since = nil; state?.bridge?.version = nil }
             }
             if type == "bridge.launch.registered" || type == "bridge.launch.timeout",

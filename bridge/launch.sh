@@ -14,6 +14,8 @@ case "$sid" in
   *) echo "launch.sh: bad session id" >&2; exit 2 ;;
 esac
 case "$sid" in *[!0-9a-f-]*) echo "launch.sh: bad session id" >&2; exit 2 ;; esac
+# cmux breaks letters outside ASCII in a tab's command: such a name comes with its bytes as %ooo (octal)
+case "$name" in *%*) name=$(printf '%b' "$(printf '%s' "$name" | sed 's/%/\\0/g')") ;; esac
 if [ -z "$name" ]; then echo "launch.sh: no name" >&2; exit 2; fi
 if [ -z "$pf" ] || [ -L "$pf" ] || [ ! -f "$pf" ] || [ ! -O "$pf" ]; then
   echo "launch.sh: no prompt file" >&2

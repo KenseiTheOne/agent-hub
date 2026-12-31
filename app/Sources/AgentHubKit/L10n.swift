@@ -806,7 +806,7 @@ public enum Explain {
         case "facts:action-changed", "facts:bad-arg":
             return tr("\(q): плагин обновил вывод — нажмите кнопку ещё раз.", "\(q): the plugin has updated — press the button again.")
         case "facts:bridge-offline", "bridge-offline":
-            return tr("Мост cmux не запущен — откройте agenthub-bridge во вкладке cmux.", "The cmux bridge isn't running — open agenthub-bridge in a cmux tab.")
+            return tr("Нет связи с cmux — включите в его настройках «Режим автоматизации» или запустите agenthub-bridge во вкладке cmux.", "cmux isn't connected — turn on “Automation mode” in its settings or run agenthub-bridge in a cmux tab.")
         case "facts:actions-off":
             return tr("Служба действий хаба не запущена.", "The hub's action service isn't running.")
         case "facts:unknown-session", "facts:bound-elsewhere":

@@ -200,18 +200,15 @@ enum BridgeText {
     static func command(_ store: HubStore) -> String { store.state?.bridge?.launchCommand ?? "agenthub-bridge" }
 
     static func disabledHelp(_ store: HubStore) -> String {
-        tr("Мост cmux не подключён — переход во вкладки недоступен. Запустите во вкладке cmux: \(command(store))",
-           "The cmux bridge isn't connected — switching to tabs is unavailable. Run in a cmux tab: \(command(store))")
+        CmuxText.offline(tr("переход во вкладки недоступен", "switching to tabs is unavailable"), command: command(store))
     }
 
     static func interruptHelp(_ store: HubStore) -> String {
-        tr("Мост cmux не подключён — прервать ход (Esc во вкладке) нельзя. Запустите во вкладке cmux: \(command(store))",
-           "The cmux bridge isn't connected — can't interrupt the turn (Esc in the tab). Run in a cmux tab: \(command(store))")
+        CmuxText.offline(tr("прервать ход (Esc во вкладке) нельзя", "can't interrupt the turn (Esc in the tab)"), command: command(store))
     }
 
     static func launchHelp(_ store: HubStore) -> String {
-        tr("Мост cmux не подключён — запуск сессии недоступен. Запустите во вкладке cmux: \(command(store))",
-           "The cmux bridge isn't connected — launching a session is unavailable. Run in a cmux tab: \(command(store))")
+        CmuxText.offline(tr("запуск сессии недоступен", "launching a session is unavailable"), command: command(store))
     }
 
     /// The tooltip on a disabled action button: without the bridge — with the command to start it.
@@ -225,7 +222,7 @@ enum BridgeText {
     }
 }
 
-/// The "cmux bridge not connected" banner with the launch command and "Copy". The title is about what's unavailable where
+/// The "cmux isn't connected" banner: the setting in cmux that needs no bridge, and the bridge with the launch command and "Copy". The title is about what's unavailable where
 /// it appears: in the session list — "Go to tab", in the "New session" form — launching; in Settings there's no title
 /// (the status line above the banner already says what's unavailable).
 struct BridgeNotice: View {
@@ -236,8 +233,8 @@ struct BridgeNotice: View {
 
     static func title(_ place: Place) -> String? {
         switch place {
-        case .focus: return tr("Мост cmux не подключён — «Перейти во вкладку» недоступно для сессий в cmux", "The cmux bridge isn't connected — Go to tab is unavailable for cmux sessions")
-        case .launch: return tr("Мост cmux не подключён — запуск сессии недоступен", "The cmux bridge isn't connected — launching a session is unavailable")
+        case .focus: return tr("Нет связи с cmux — «Перейти во вкладку» недоступно для сессий в cmux", "cmux isn't connected — Go to tab is unavailable for cmux sessions")
+        case .launch: return tr("Нет связи с cmux — запуск сессии недоступен", "cmux isn't connected — launching a session is unavailable")
         case .settings: return nil
         }
     }
@@ -251,7 +248,9 @@ struct BridgeNotice: View {
                     if let title = Self.title(place) {
                         Text(title).font(.system(size: 12.5, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(tr("Запустите мост в отдельной вкладке cmux и закрепите её — хаб подхватит его сам:", "Start the bridge in a separate cmux tab and pin it — the hub picks it up by itself:"))
+                    Text(CmuxText.automationMode)
+                        .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+                    Text(tr("Или, не меняя настройку, запустите мост в отдельной вкладке cmux и закрепите её:", "Or keep the setting: start the bridge in a separate cmux tab and pin it:"))
                         .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
                 }
             }

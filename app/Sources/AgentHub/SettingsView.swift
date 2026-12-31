@@ -374,7 +374,7 @@ struct TerminalSettings: View {
                 // an adapter from <home>/Extensions/terminals (approved by a human in Plugins → Extensions)
                 if a.isExtension { BadgeView(text: tr("расширение", "extension"), color: "purple") }
                 Spacer(minLength: 8)
-                Text(TerminalText.status(a, bridgeOnline: store.bridgeOnline)).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
+                Text(TerminalText.status(a, bridgeOnline: store.bridgeOnline, direct: store.state?.bridge?.direct == true)).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
             }
             // the adapter's own words for why it can't run, or what to set up first
             if let why = a.reasonText, !a.available || a.needsSetup {
@@ -417,7 +417,7 @@ struct TerminalSettings: View {
     }
 }
 
-/// The cmux bridge: whether it's connected (since when, version) or how to start it. In Settings → Terminal it sits under the
+/// cmux: connected directly, or through the bridge (since when, version), or how to connect it. In Settings → Terminal it sits under the
 /// cmux row (`compact`); for a daemon before the terminal layer — on its own.
 struct BridgeSettings: View {
     let store: HubStore
@@ -425,9 +425,12 @@ struct BridgeSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !compact { Text(tr("Мост cmux", "cmux bridge")).font(.system(size: 13, weight: .semibold)) }
-            if let b = store.state?.bridge {
-                // under the cmux row its "bridge not connected" state is already on the right: only the details when connected
+            if !compact { Text("cmux").font(.system(size: 13, weight: .semibold)) }
+            if let b = store.state?.bridge, b.direct {
+                Text(tr("cmux отвечает хабу напрямую, мост не нужен.", "cmux answers the hub directly, no bridge is needed."))
+                    .font(.system(size: 11)).foregroundStyle(.white.opacity(0.45)).fixedSize(horizontal: false, vertical: true)
+            } else if let b = store.state?.bridge {
+                // under the cmux row its "not connected" state is already on the right: only the details when connected
                 if !compact || b.online {
                 HStack(spacing: 6) {
                     Circle().fill(b.online ? Color.green : Color.orange).frame(width: 7, height: 7)

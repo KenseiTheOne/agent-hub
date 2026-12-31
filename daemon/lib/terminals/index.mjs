@@ -7,7 +7,7 @@
 //   id, label                                — "tmux", "tmux"; label is what the shell shows;
 //   capabilities                             — the operations it supports, from CAPABILITIES; the hub refuses the rest
 //                                              (terminal:unsupported, <capability>-unsupported) and the shell disables their buttons;
-//   via?                                     — "bridge": operations run through the cmux bridge (the shell shows its state);
+//   via?                                     — "bridge": operations run through the channel to cmux — direct or its bridge (the shell shows its state);
 //   locate(session, facts)                   → { target } | { error } | null (the session is not in this terminal); session —
 //                                              a registry entry with the pid and startSec of the verified process: the tab must
 //                                              belong to the same process (pid-mismatch). Cheap: called for every /state;

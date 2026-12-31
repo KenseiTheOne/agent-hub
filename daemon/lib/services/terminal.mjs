@@ -1,7 +1,7 @@
 // terminal service (contract 3): "read a tab's screen" and "type a line into a tab" of a Claude Code session for
 // trusted plugins. Routes are in lib/routes/terminal.mjs (POST /terminal/read-screen, POST /terminal/send-text), the terminal
-// layer is lib/terminals/: one adapter per terminal (cmux runs operations through the bridge — the daemon and plugins have no
-// access to the cmux socket; tmux through its CLI). An adapter that does not declare the operation (iTerm2, Terminal.app) —
+// layer is lib/terminals/: one adapter per terminal (cmux directly when it lets the hub in, otherwise through
+// the bridge — plugins have no way to it; tmux through its CLI). An adapter that does not declare the operation (iTerm2, Terminal.app) —
 // 409 terminal:unsupported {terminal, capability}. The service knows nothing about specific plugins: the plugin declares the permission itself (<agenthub.terminal>), and a human sees it in
 // the consent sheet.
 //

@@ -43,12 +43,13 @@ Session details show "Model: …" and "Effort: … (from the last turn | from th
 
 - *how long* — from the moment the status became `busy`, without the time spent waiting for the human and the time the Mac slept; a turn
   saved before the plugin was down for more than 2 min is not continued;
-- *finished* — idle for 20 s after a turn that worked 10 min or more: "finished at 14:05 · worked 42 min",
-  `event=session-finished:<sessionId>` for 30 min, the row for 12 h or until the next turn. An API error at the end
+- *finished* — at once when Claude Code says `idle`; the hub is told about every turn. After one that worked 10 min or more the row
+  says "finished at 14:05 · worked 42 min" for 12 h or until the next turn, and `event=session-finished:<sessionId>` comes 20 s
+  later (the session may go on by itself: then it is the same turn) and stays for 30 min. An API error at the end
   ("stopped on an API error") counts after a minute; a turn interrupted with Esc does not count. While the session's
-  subagents work (their files changed within a minute), the turn is not finished: "turn over, background work is running". A
-  background shell is different — a dev server may run for days: `claude agents` keeps calling such a session `busy`, its
-  session file says `shell`, and the turn is finished at once;
+  background agents or a workflow work, Claude Code says `busy`: the turn goes on. A background shell is different — a dev server
+  may run for days: `claude agents` keeps calling such a session `busy`, its session file says `shell`, and the turn is finished
+  at once ("turn over, background work is running");
 - *silent* — `busy`, but neither the transcript nor the subagents' files changed for 15 min: `event=session-silent:<sessionId>`.
   A gap of more than a minute between polls means the Mac slept, and silence is counted anew.
 

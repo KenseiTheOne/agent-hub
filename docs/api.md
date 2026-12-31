@@ -233,7 +233,7 @@ Snapshot:
                     {"source":"sessions","kind":"waiting","text":"1 session is waiting for an answer: my-session — you can answer after turning the Mac back on","target":"sessions"}],
            "checked":["Mail","Updates in progress"]},
   "awake": {"supported":true,"granted":true,"on":false,"onBattery":false,"charge":80,"threshold":10},   // keep the Mac awake with the lid closed
-  "bridge": {"online":false,"since":null,"version":null,"command":"/…/agent-hub/bridge/agenthub-bridge","home":"/tmp/ahl","defaultHome":false},
+  "bridge": {"online":false,"direct":false,"since":null,"version":null,"command":"/…/agent-hub/bridge/agenthub-bridge","home":"/tmp/ahl","defaultHome":false},
   "pluginUpdates": {"enabled":true,"setting":true,"config":true,"configured":true,
                     "checkedAt":"2026-11-05T21:05:51.676Z","nextCheckAt":"2026-11-06T03:21:40.000Z","error":null,
                     "items":[{"id":"builder","title":"Builder","installed":"0.4.0","version":"0.4.1","sha256":"<64 hex>",
@@ -410,8 +410,9 @@ at `startedAt` (moved forward by the time it waited for the human); `silentSince
 since then (sent past 15 min); `finishedAt`, `lastMs` — the last turn ended then and took that
 long (before 0.1.23 only a turn of 10 min or more; the built-in plugins still announce only those), `seen` (0.1.23+) — the human
 has looked at the tab since then; there is no field when no turn has ended or the session's terminal cannot say (now only
-Herdr can), `outcome: "error"` — it stopped on an API error (counted from 1 min); `background` — the turn is over, but the
-session's subagents or a background shell still work (counted as work in `idle`); `settling` — it has just stopped. Times are ISO 8601, unknown ones `null`. `limit` (0.1.22+) — `null` or `{until,
+Herdr can), `outcome: "error"` — it stopped on an API error (counted from 1 min); `background` — the turn is over, but a
+background shell still works (counted as work in `idle`); `settling` — it has just stopped (Claude Code sessions up to 0.1.23; now a
+turn is finished at once). Times are ISO 8601, unknown ones `null`. `limit` (0.1.22+) — `null` or `{until,
 auto, over}`: the session stands on a usage limit; `until` — when it resets (`null` — not said), `auto` — whether the session
 continues by itself then (`null` — not known), `over` — it has reset and the session still stands (one that continues by itself
 gets 10 min from the reset or from the Mac waking up); it stays for 12 h after the reset, until the session goes on. The source is
@@ -462,7 +463,7 @@ the line disappears, the process ends (or its pid is reused) or the plugin is re
 `sessions.external` event. An older daemon has no field.
 `terminals` — Settings → Terminal ([`extension-points.md`](extension-points.md#terminal-adapter-daemonlibterminalsidmjs)):
 `adapters[]` — every built-in terminal adapter with its `capabilities`, `via`, `installed` (the app or binary is on this
-Mac; `null` — unknown), `available`/`reason` (can run operations now; cmux without the bridge — `false`,
+Mac; `null` — unknown), `available`/`reason` (can run operations now; cmux that answers neither the hub nor a bridge — `false`,
 `bridge-offline`), `reasonText` — the adapter's own text for `reason` in the hub language (its `messages` export; `null` —
 the shell uses its own text for the code), `needsSetup` — the adapter says a human must set something up first (install a
 helper, grant a permission: `available()` returned `{error, setup: true}`; the shell shows `reasonText` as a setup hint),
@@ -472,9 +473,11 @@ helper, grant a permission: `available()` returned `{error, setup: true}`; the s
 (`{adapter, why}`: `setting` — `services.terminal.launch`, `sessions` — most live sessions run there, `installed` — the
 first installed of cmux, Herdr, iTerm2, Terminal) or `null` — no terminal can; `prefer` — the setting (`auto` by default).
 `extensions` — external daemon extensions in `<home>/Extensions` (below, "Extensions"); an older daemon has no field.
-`bridge` — the cmux bridge (the actions service; `null` if there is no such service): `online` — connected and polling
+`bridge` — the way to cmux tabs (the actions service; `null` if there is no such service): `online` — operations can run:
+cmux answers the hub itself (`direct: true`, hub 0.1.24+: Socket Control Mode "Automation mode" in cmux, no bridge needed; the hub
+asks its socket every 15 s) or the bridge is connected and polling
 (stopped polling for more than 40 s — `false` and the `bridge.disconnected` event with `reason: "stale"`),
-`since`/`version` — since when and which version, `command` — the bridge script path (the first of
+`since`/`version` — since when and which version (of the bridge), `command` — the bridge script path (the first of
 `peer.bridgePaths`), `home`/`defaultHome` — whether the start command needs `AGENTHUB_HOME=…`. The bridge is the cmux
 adapter's detail: without it the shell disables "Go to tab" and Esc only for sessions in cmux and shows the command with
 "Copy" (`AGENTHUB_HOME=<dir> <command>` if the directory is not the default) — in the session list when such sessions
@@ -569,7 +572,7 @@ always below the new instance's start, so after a daemon restart the client gets
 | `plugins.updates` | `{pluginUpdates: <as in /state>}` — something in `pluginUpdates` changed: the list of available updates, a check error, the next check time (including a retry after the same error), the switch or the hub language (titles) |
 | `plugins.registry-keys` | `{changed: [<as /state.registryKeys>]}` — a registry's key in `config.json` stopped matching the accepted one, was accepted or was put back |
 | `plugins.update-available` | `{plugin, title, installed, version, permissionsGrow}` — a new version of an installed plugin, **once** per "id@version" (also across restarts: `Registry/updates.json`); the push service → a macOS notification "Update available: Builder 0.4.1" — the title from the verified catalog in the hub language, as in the popover (`@hub:plugin-update:<id>:<version>`, no flap window) |
-| `bridge.connected` / `bridge.disconnected` / `bridge.op` / `bridge.launch.registered` / `bridge.launch.timeout` | the cmux bridge and session launches ([`bridge/README.md`](../bridge/README.md)); `bridge.disconnected` with `reason: "stale"` — the bridge stopped polling without `bye`, `bridge.connected` with `reason: "resumed"` — it is polling again |
+| `bridge.connected` / `bridge.disconnected` / `bridge.op` / `bridge.launch.registered` / `bridge.launch.timeout` | cmux tabs are within reach or not, and session launches ([`bridge/README.md`](../bridge/README.md)); `direct` in `bridge.connected` — cmux answers the hub itself (`true`) or the way is the bridge again; `bridge.disconnected` with `reason: "direct-off"` — cmux quit or no longer lets the hub in, with `reason: "stale"` — the bridge stopped polling without `bye`, `bridge.connected` with `reason: "resumed"` — it is polling again |
 | `usage.updated` | `{ok, error}` — the usage service refreshed the quota cache (`error` — a code or `null`; no rows and no token) |
 | `models.updated` | `{ok, error, models}` — the models service's outcome or model list changed (`error` — a code or `null`, `models` — how many; no ids and no token) |
 | `plugins.catalog` / `plugins.installed` / `plugins.removed` / `plugins.blocked` / `plugins.quarantined` | the plugin manager ([`plugins-registry.md`](plugins-registry.md)) |

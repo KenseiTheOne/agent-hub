@@ -90,7 +90,9 @@ import Testing
         let state = try JSONDecoder().decode(HubState.self, from: Data(Self.json.utf8))
         let ts = try #require(state.terminals)
         L10n.shared.lang = .en
-        #expect(TerminalText.status(ts.adapters[0], bridgeOnline: false) == "1 session · bridge not connected")
+        #expect(TerminalText.status(ts.adapters[0], bridgeOnline: false) == "1 session · not connected")
+        #expect(TerminalText.status(ts.adapters[0], bridgeOnline: true) == "1 session · bridge connected")
+        #expect(TerminalText.status(ts.adapters[0], bridgeOnline: true, direct: true) == "1 session · connected directly")
         #expect(TerminalText.status(ts.adapters[3], bridgeOnline: false) == "installed")
         #expect(TerminalText.ready(ts.adapters[0], bridgeOnline: true) && !TerminalText.ready(ts.adapters[0], bridgeOnline: false))
         #expect(TerminalText.capability("send-esc") == "Esc (interrupt)")

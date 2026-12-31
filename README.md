@@ -47,7 +47,8 @@ read by the built-in `agents`, `quota` and `spend` plugins, and three throwaway 
     on the banner; confirmations with text written by the core;
   - English and Russian (System / English / Русский).
 - **Terminals** — cmux, Herdr, tmux, iTerm2 and Terminal.app: the hub finds the tab of a session by itself and does in it what
-  that terminal allows. Only cmux needs the bridge.
+  that terminal allows. cmux by default answers only its own tabs: turn on its
+  "Automation mode" or run the bridge.
 - **cmux bridge** (`bridge/`), **hook** (`hook/agenthub-hook`) and a **Claude Code plugin** (`claude-plugin/`) to
   answer sessions from the hub.
 
@@ -140,7 +141,8 @@ sudoers rule, `sudo` asks for your password, "n" skips it); `--uninstall` return
 
 To get Claude Code permission requests and questions as cards in the hub, connect the Claude Code plugin
 (`claude-plugin/`) — see [`claude-plugin/README.md`](claude-plugin/README.md) and [`docs/hook.md`](docs/hook.md). To
-switch to session tabs and launch sessions in cmux, start the bridge — [`bridge/README.md`](bridge/README.md).
+switch to session tabs and launch sessions in cmux, turn on Settings → Automation → Socket Control Mode → "Automation mode"
+in cmux, or start the bridge — [`bridge/README.md`](bridge/README.md). Other terminals need neither.
 
 ## Own plugins
 

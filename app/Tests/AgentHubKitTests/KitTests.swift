@@ -340,7 +340,7 @@ let cardsJSON = #"""
         // the shell does not know codes of specific plugins — only generic core codes (contract 2)
         #expect(!Explain.covers("facts:runner-patch-required") && !Explain.covers("facts:run-lock"))
         #expect(HubStore.explain(code: "registry:hub-too-old", status: 409, label: "X").contains("нужен хаб новее"))
-        #expect(HubStore.explain(code: "facts:bridge-offline", status: 409, label: "X").contains("Мост cmux"))
+        #expect(HubStore.explain(code: "facts:bridge-offline", status: 409, label: "X").contains("«Режим автоматизации»"))
         #expect(HubStore.explain(code: "facts:action-changed", status: 409, label: "X").contains("обновил вывод"))
         #expect(HubStore.explain(code: "estop", status: 423, label: "X").contains("Хаб на паузе"))
         #expect(!HubStore.explain(code: "registry:not-found", status: 0, label: "X").contains("HTTP 0"))

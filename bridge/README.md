@@ -1,9 +1,26 @@
 # cmux bridge and actions (stage 5)
 
+## Without the bridge
+
+cmux answers on its socket only processes started in its own tabs — that is why there is a bridge. Since 0.1.24 the hub
+works with cmux directly when cmux lets it: Settings → Automation → Socket Control Mode → **"Automation mode"** (or
+`"automation": {"socketControlMode": "automation"}` in `~/.config/cmux/cmux.json`). "Full open access" works too, but lets
+in other users of the Mac; "Password mode" is not supported.
+
+The price: any program of yours can then control cmux tabs, type into them included — as it can with Herdr or tmux.
+
+There is nothing to set in the hub. It asks the socket every 15 s (`ping`; the refusal is cmux's "Access denied") and while
+the answer is `PONG` runs the operations below itself, one at a time, with the same allowlist, checks and time limits
+(`daemon/lib/terminals/_cmux.mjs` is shared by both); the journal line `bridge-op` then says `direct: true`. A bridge that
+is running as well just waits: it is used again when cmux closes the door. cmux installed elsewhere than `/Applications`: the
+hub needs the path of its command line tool, `services.actions.cmux.cli` in `config.json`; without it only the bridge works.
+
+## With the bridge
+
 The bridge is a small process that lives in a **pinned cmux tab** and runs allowlisted cmux operations for the daemon
 (three since stage 5; `read-screen` and `send-text` since contract 3, for the terminal layer and the `/terminal/*`
-routes of trusted plugins; `find-surface` for sessions cmux's own file no longer lists). Inside a cmux tab it legitimately inherits access to the cmux socket; the daemon itself
-neither has nor gets that access. The daemon takes a process for the bridge — peer class `bridge`, which may use only
+routes of trusted plugins; `find-surface` for sessions cmux's own file no longer lists). Inside a cmux tab it legitimately inherits access to the cmux socket, which the daemon
+does not have by default. The daemon takes a process for the bridge — peer class `bridge`, which may use only
 the `/bridge/*` routes — when all of this holds: the interpreter runs the script directly (it is `argv[1]`, with no
 `--require` / `--import` / `--eval` / `--inspect` before it); the script's real path, not a symlink with its name, is one
 of `peer.bridgePaths` (by default `<repo>/bridge/agenthub-bridge.mjs`); and that file sits inside the hub's own tree as
@@ -97,8 +114,9 @@ daemon sent. Stop it and start the printed one.
   session (a tab can move to another workspace), and the two share one time window: the daemon gives the operation
   only what the lookup left of a single call's pickup + result time, and both carry `deadline` (above).
 - `new-workspace`: the name is letters/digits, space, `. _ ( ) -`; the prompt file is exactly
-  `<AGENTHUB_HOME>/launch/<uuid>.prompt`, a regular file, owned by the user, mode 0600. The bridge builds the tab
-  command only from these values; it does not accept arbitrary command text.
+  `<AGENTHUB_HOME>/launch/<uuid>.prompt`, a regular file, owned by the user, mode 0600. The tab command is built
+  only from these values; arbitrary command text is not accepted. cmux breaks letters outside ASCII in a tab's command,
+  so such a name goes with its bytes as `%ooo` (octal) and `launch.sh` turns it back.
 
 ## launch.sh
 
@@ -165,7 +183,7 @@ whether the session is free comes from the Claude Code status in the core regist
 has already answered the plugin. An old bridge (without these operations) answers `not-allowed` → the plugin gets
 `501 terminal:bridge-outdated`: restart the bridge.
 
-Text for the shell: `facts:bridge-offline` — "the cmux bridge is not running".
+Text for the shell: `facts:bridge-offline` — cmux isn't connected: turn on "Automation mode" in it or run the bridge.
 
 Controlling third-party tools (Hermes, a runner) is not among the primitives (decision 2026-11-04): those are declared
 `<agenthub.action>` actions of official plugins (registry `agent-hub-plugins`, see their READMEs).

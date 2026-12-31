@@ -4,6 +4,21 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.24 — 2026-12-31
+
+### Added
+
+- **cmux without the bridge.** Turn on Settings → Automation → Socket Control Mode → "Automation mode" in cmux, and the hub
+  works with its tabs directly: go to a tab, interrupt, read, type, start a session. Nothing to set in the hub, no tab to
+  keep open. The bridge still works for those who leave cmux closed to other programs.
+
+### Fixed
+
+- **A session that has finished says so at once.** After background agents or a workflow it kept saying "background work is
+  running" for a minute, and after any turn it took another 20 seconds to become finished. The notification about a long turn
+  still waits those 20 seconds, in case the session goes on by itself.
+- A session started from the hub in cmux with a name in Cyrillic or other non-Latin letters got a broken name.
+
 ## 0.1.23 — 2026-12-31
 
 ### Added

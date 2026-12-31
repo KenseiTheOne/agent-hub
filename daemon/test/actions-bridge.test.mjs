@@ -4,11 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO_DIR } from "../lib/config.mjs";
 import { loadNative } from "../lib/native.mjs";
 import { buildArgv, runOp, shQuote, childEnv, movedEntry, rejectedLine, shownCommand, RESTART_EXIT } from "../../bridge/agenthub-bridge.mjs";
+import { asciiName } from "../lib/terminals/_cmux.mjs";
 import { cleanup, curl, onlyDarwin, startHub, tempHome, waitFor, writePlugin } from "./helpers.mjs";
 
 const BRIDGE = join(REPO_DIR, "bridge", "agenthub-bridge.mjs");
@@ -49,7 +50,9 @@ test("new-workspace: prompt file must be our own, 0600, named by session; comman
     chmodSync(pf, 0o600);
     const b = buildArgv(op, { launchDir, launchSh: "/a b/launch.sh" });
     assert.deepEqual(b.argvs[0].slice(0, 5), ["new-workspace", "--name", "Моя сессия (1)", "--cwd", home]);
-    assert.equal(b.argvs[0][6], `'/a b/launch.sh' '${sid}' 'Моя сессия (1)' '${pf}'`);
+    assert.match(b.argvs[0][6], /^[\x20-\x7e]+$/, "cmux breaks other letters in the command");
+    assert.equal(b.argvs[0][6], `'/a b/launch.sh' '${sid}' '${asciiName("Моя сессия (1)")}' '${pf}'`);
+    assert.ok(buildArgv({ ...op, name: "My session (1)" }, { launchDir }).argvs[0][6].includes(" 'My session (1)' "));
     assert.equal(buildArgv({ ...op, promptFile: join(home, "x.prompt") }, { launchDir }).error, "bad-prompt-file");
     assert.equal(buildArgv({ ...op, name: "a'b" }, { launchDir }).error, "bad-name");
     assert.equal(buildArgv({ ...op, name: "a$(id)" }, { launchDir }).error, "bad-name");
@@ -314,9 +317,8 @@ test("end-to-end: a bridge from a tree the hub doesn't list is told what to star
   // two copies of the bridge outside the hub's tree: the daemon takes neither for a bridge
   for (const v of ["v1", "v2"]) {
     mkdirSync(join(dir, v, "bridge"), { recursive: true });
-    mkdirSync(join(dir, v, "daemon", "lib", "terminals"), { recursive: true });
     copyFileSync(BRIDGE, join(dir, v, "bridge", "agenthub-bridge.mjs"));
-    copyFileSync(join(REPO_DIR, "daemon", "lib", "terminals", "_screen.mjs"), join(dir, v, "daemon", "lib", "terminals", "_screen.mjs"));
+    cpSync(join(REPO_DIR, "daemon", "lib"), join(dir, v, "daemon", "lib"), { recursive: true });
     copyFileSync(join(REPO_DIR, "VERSION"), join(dir, v, "VERSION"));
   }
   symlinkSync("v1", join(dir, "current"));

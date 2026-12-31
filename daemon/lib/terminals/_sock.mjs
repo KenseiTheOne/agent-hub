@@ -1,10 +1,10 @@
-// Talking to a terminal over its own Unix socket (Herdr) for the terminal layer. The file starts with `_`: a helper, not an adapter.
+// Talking to a terminal over its own Unix socket (Herdr; cmux — only the question whether it answers us) for the terminal layer. The file starts with `_`: a helper, not an adapter.
 //
 // The core hands the connector to adapters as the terminalConnect fact (Core opts.terminalConnect): path → net.Socket, or null —
 // refused. A test hub (config.testMode) without an explicit connector gets a refusal, like terminalExec (_exec.mjs): a test
 // copy never talks to a real terminal.
 //
-// The protocol is JSON-RPC 2.0, one JSON object per line. Closing the connection cancels the request it carries: a caller that
+// The protocol of Herdr is JSON-RPC 2.0, one JSON object per line. Closing the connection cancels the request it carries: a caller that
 // has stopped waiting never sees its line typed later. Nothing that comes over the socket goes to the journal.
 
 import { connect } from "node:net";
@@ -35,7 +35,8 @@ function onLines(sock, fn) {
   });
 }
 
-function open(facts, path) {
+// → net.Socket | null (refused).
+export function open(facts, path) {
   try {
     return (typeof facts?.terminalConnect === "function" ? facts.terminalConnect : refuseConnect)(path);
   } catch {

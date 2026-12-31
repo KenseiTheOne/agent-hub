@@ -928,7 +928,7 @@ public enum ActionBlock: Equatable, Sendable {
         case .offline: return tr("Нет связи со службой хаба", "No connection to the hub service")
         case .notPinned: return tr("Только закреплённая сборка приложения", "Pinned app build only")
         case .paused: return tr("Хаб на паузе", "Hub is paused")
-        case .noBridge: return tr("Мост cmux не подключён", "The cmux bridge isn't connected")
+        case .noBridge: return tr("Нет связи с cmux", "cmux isn't connected")
         case .unsupported(let terminal, let capability): return TerminalText.unsupported(terminal: terminal, capability: capability)
         case .noLaunchTerminal: return tr("Нет терминала, в котором можно открыть вкладку", "No terminal can open a new tab")
         }
@@ -1046,12 +1046,13 @@ public enum TerminalText {
         }
     }
 
-    /// The adapter's state line: sessions now, installed, available (a bridge adapter follows `bridgeOnline`).
-    public static func status(_ a: TerminalsInfo.Adapter, bridgeOnline: Bool) -> String {
+    /// The adapter's state line: sessions now, installed, available (a bridge adapter follows `bridgeOnline`; `direct` — it
+    /// works without the bridge).
+    public static func status(_ a: TerminalsInfo.Adapter, bridgeOnline: Bool, direct: Bool = false) -> String {
         var parts: [String] = []
         if a.sessions > 0 { parts.append("\(a.sessions) " + plural(a.sessions, ru: ("сессия", "сессии", "сессий"), en: ("session", "sessions"))) }
         if a.via == "bridge" {
-            parts.append(bridgeOnline ? tr("мост подключён", "bridge connected") : tr("мост не подключён", "bridge not connected"))
+            parts.append(!bridgeOnline ? tr("нет связи", "not connected") : direct ? tr("подключён напрямую", "connected directly") : tr("мост подключён", "bridge connected"))
         } else if a.needsSetup {
             parts.append(tr("нужна настройка", "needs setup"))
         } else if a.installed == false, a.sessions == 0 {
@@ -1069,6 +1070,19 @@ public enum TerminalText {
         a.via == "bridge" ? bridgeOnline : a.available
     }
 
+}
+
+/// How to connect cmux to the hub: its own setting (then no bridge is needed), or the bridge.
+public enum CmuxText {
+    public static var automationMode: String {
+        tr("В cmux: Настройки → Автоматизация → Режим управления сокетом → «Режим автоматизации». Мост тогда не нужен, хаб подключится сам за несколько секунд. Но и любая ваша программа сможет управлять вкладками cmux.",
+           "In cmux: Settings → Automation → Socket Control Mode → “Automation mode”. No bridge is needed then, the hub connects by itself in a few seconds. But any program of yours will be able to control cmux tabs too.")
+    }
+    /// A tooltip: what is unavailable and what to do.
+    public static func offline(_ what: String, command: String) -> String {
+        tr("Нет связи с cmux — \(what). Включите в настройках cmux «Режим автоматизации» или запустите мост во вкладке cmux: \(command)",
+           "cmux isn't connected — \(what). Turn on “Automation mode” in cmux settings or run the bridge in a cmux tab: \(command)")
+    }
 }
 
 /// "cmux bridge" in Settings when there's no information about the bridge: without a connection to the hub — say so, rather than "the actions

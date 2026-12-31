@@ -240,8 +240,8 @@ export async function stop(ctx) { ... }      // remove subscriptions and timers;
 - Current services: `app` (app supervision: restarting a crashed pinned AgentHub.app from the build path and launching
   it at daemon start, a limit of 3 per 10 min, `services.app.supervise: false` turns it off; in test mode the real app is
   not launched — only the `services.app.test.launch` double, the process table is `services.app.test.processes`;
-  [`api.md`](api.md), section "App supervision"), `actions` (the cmux bridge, `bridge.online`/`bridge.channel`, the
-  bridge state in `/state.bridge`), `hook`, `sessions` (contract 3: session registry → `Cache/claude-sessions.json`, the
+  [`api.md`](api.md), section "App supervision"), `actions` (the channel to cmux tabs — direct or through the bridge, `bridge.online`/`bridge.channel`, its
+  state in `/state.bridge`), `hook`, `sessions` (contract 3: session registry → `Cache/claude-sessions.json`, the
   `AGENTHUB_CLAUDE_SESSIONS_FILE` variable for trusted plugins; metadata only, at most once every 2 s;
   `services.sessions.enabled: false` turns it off), `git` (`sessions[].git` and `externalSessions[].git`: branch, changed
   files, unpushed commits, the last tag, sessions in the same working tree; git runs sandboxed and never on the network;
@@ -324,7 +324,7 @@ shell draws from what `/state` says.
 
 | Adapter | Where the session is | focus | read-screen | send-text | send-esc | launch | How |
 |---|---|---|---|---|---|---|---|
-| `cmux` | `~/.cmuxterm/claude-hook-sessions.json` (cmux hooks), same pid and start time; a session that file does not list — cmux is the nearest terminal among the process's ancestors, the tab by the process's tty (below) | yes | yes | yes | yes | yes | the cmux bridge (`bridge/`) — the adapter's internal detail; without it every operation answers `bridge-offline` |
+| `cmux` | `~/.cmuxterm/claude-hook-sessions.json` (cmux hooks), same pid and start time; a session that file does not list — cmux is the nearest terminal among the process's ancestors, the tab by the process's tty (below) | yes | yes | yes | yes | yes | cmux itself when its Socket Control Mode is "Automation mode" (hub 0.1.24+), otherwise the cmux bridge (`bridge/`) — the adapter's internal detail, with the same operations and checks (`lib/terminals/_cmux.mjs`); with neither every operation answers `bridge-offline` |
 | `herdr` | herdr-core (the desktop app from herdr.dev; hub 0.1.23+) is the nearest terminal among the process's ancestors; the terminal whose program is an ancestor of the session's process | yes | yes | yes | yes | yes | herdr-core's own socket (`~/.local/state/herdr-core/default/default.sock`, `hc schema`): `terminal.list`, `terminal.read`, `terminal.send`, `terminal.interrupt`, `terminal.keys`, `events.subscribe`; the tab and the window — `Herdr do agent.focus`, `do tab.new`, `open -b` (below) |
 | `tmux` | a tmux server is the nearest terminal among the process's ancestors; the pane by `pane_tty` | yes | yes | yes | yes | yes | a known tmux binary (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`, `/usr/bin`) that is the server's executable, as is or after resolving links — a server running any other binary is not reached (`-L`/`-S` from its argv): `select-window`/`select-pane`/`switch-client` (+ the window of the client's terminal), `capture-pane`, `send-keys -l` with the same field checks as the bridge, `send-keys Escape`, `new-window -d` |
 | `iterm2` | iTerm2 (or its `iTermServer`) is the nearest ancestor; the tab by `tty of session` | yes | — | — | — | yes | `/usr/bin/osascript`, values only in `argv` |
@@ -722,7 +722,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   per plugin, `sendPerTabPerMin` 4 per tab — counted per session process (pid and start time), which sits in one tab
   whatever its session id becomes after `/clear` or `/resume`; every attempt that reaches the terminal counts).
 
-  The terminal: cmux (through its bridge), Herdr (through its socket) and tmux (through its CLI) support both routes; a session in iTerm2 or
+  The terminal: cmux (directly or through its bridge), Herdr (through its socket) and tmux (through its CLI) support both routes; a session in iTerm2 or
   Terminal.app gets `409 terminal:unsupported {terminal, capability}` — do not retry, it will not change.
 
   Errors: `400 terminal:bad-text`, `args:*`; `403 terminal:not-a-plugin | untrusted | not-declared |
@@ -757,7 +757,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   is never recorded**; the record lives in the main journal, not in the audit log) and refusals (`terminal-denied`: the
   first of a kind at once, repeats within `services.terminal.deniedWindowMs` — a minute — as one more line with
   `repeats: N`; a `terminal:binding-unknown` line carries the reply's `part`). The terminal behind this is the
-  core adapter layer (`daemon/lib/terminals/`, "Terminal adapter" above): cmux (through the bridge in a pinned tab,
+  core adapter layer (`daemon/lib/terminals/`, "Terminal adapter" above): cmux (directly or through the bridge in a pinned tab,
   [`bridge/README.md`](../bridge/README.md)) and tmux type; iTerm2 and Terminal.app only switch to the tab and open new
   ones. More terminals are added as adapters without changing the plugin contract. Pause: with `AGENTHUB_PAUSED=1`, do not call at all.
 - **Writing to hijack locations is loud.** `<agenthub.fsWrite>` to places through which Claude Code or the system can be
@@ -770,7 +770,7 @@ newer hub"); a plugin that can live without them may declare 2 and check the var
   `autostart` — LaunchAgents/LaunchDaemons, cron, `~/.config/autostart`, systemd user, Hammerspoon, the Windows startup
   folder; `shell` — `~/.zshrc` and the other shell startup files, `/etc/paths`, sudoers, the PowerShell profile; `bin` —
   program directories on PATH and global npm packages; `terminals` — `~/.cmuxterm` (the session-to-tab binding that hub
-  typing trusts), configs of cmux, ghostty, kitty, WezTerm, tmux, Herdr and its socket; `ssh`; `git`; `hub` — the hub directory except its own
+  typing trusts), configs of cmux, ghostty, kitty, WezTerm, tmux and Herdr, the sockets of cmux (`~/.local/state/cmux`) and Herdr; `ssh`; `git`; `hub` — the hub directory except its own
   `PluginData/<id>` and `Cache/<id>` (all of `PluginData`, another id and the service files directly in `Cache` —
   `claude-sessions.json`, `usage.json` — are loud). Coverage is computed by path segments: a path inside the place, an
   ancestor of the place (including `/`, `/Users`, `/System/Volumes/Data/Users/<u>`) and a mask that can reach it

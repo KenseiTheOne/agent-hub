@@ -126,7 +126,7 @@ test("built-in services register their sections through ctx.provideState (no sec
     assert.equal(typeof st.idle, "object");
     assert.notEqual(st.idle, null);
     assert.equal(st.bridge.online, false);
-    assert.deepEqual(Object.keys(st.bridge), ["online", "since", "version", "command", "home", "defaultHome"]);
+    assert.deepEqual(Object.keys(st.bridge), ["online", "direct", "since", "version", "command", "home", "defaultHome"]);
     for (const k of ["pluginUpdates", "ownPlugins", "registryKeys", "hubUpdate", "connections"]) assert.equal(st[k], null, k);
   } finally {
     await h.stop();

@@ -1007,20 +1007,24 @@ public struct TerminalsInfo: Codable, Sendable, Hashable {
 /// `bridge` in `/state`: the cmux bridge. `command` is the path to the bridge script; `home`/`defaultHome` say whether the command
 /// needs `AGENTHUB_HOME` (the hub is not in the default directory).
 public struct BridgeInfo: Codable, Sendable, Hashable {
+    /// Operations on cmux tabs can run: directly or through the bridge.
     public var online: Bool
+    /// cmux answers the hub itself ("Automation mode" in its settings): no bridge is needed.
+    public var direct: Bool
     public var since: String?
     public var version: String?
     public var command: String?
     public var home: String?
     public var defaultHome: Bool
 
-    public init(online: Bool, since: String? = nil, version: String? = nil, command: String? = nil, home: String? = nil, defaultHome: Bool = true) {
-        self.online = online; self.since = since; self.version = version; self.command = command; self.home = home; self.defaultHome = defaultHome
+    public init(online: Bool, direct: Bool = false, since: String? = nil, version: String? = nil, command: String? = nil, home: String? = nil, defaultHome: Bool = true) {
+        self.online = online; self.direct = direct; self.since = since; self.version = version; self.command = command; self.home = home; self.defaultHome = defaultHome
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         online = (try? c.decode(Bool.self, forKey: .online)) ?? false
+        direct = (try? c.decode(Bool.self, forKey: .direct)) ?? false
         since = try? c.decodeIfPresent(String.self, forKey: .since)
         version = try? c.decodeIfPresent(String.self, forKey: .version)
         command = try? c.decodeIfPresent(String.self, forKey: .command)
@@ -1028,7 +1032,7 @@ public struct BridgeInfo: Codable, Sendable, Hashable {
         defaultHome = (try? c.decode(Bool.self, forKey: .defaultHome)) ?? true
     }
 
-    enum CodingKeys: String, CodingKey { case online, since, version, command, home, defaultHome }
+    enum CodingKeys: String, CodingKey { case online, direct, since, version, command, home, defaultHome }
 
     /// The bridge start command for a cmux tab (zsh): the path quoted if needed; `AGENTHUB_HOME=…` if the hub
     /// is not in the default directory.
