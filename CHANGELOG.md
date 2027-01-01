@@ -4,6 +4,17 @@ Releases are git tags `vX.Y.Z` (also published as GitHub releases); the current 
 The plugin contract has its own version history in
 [`docs/extension-points.md`](docs/extension-points.md#contract-versions).
 
+## 0.1.25 — 2027-01-01
+
+### Fixed
+
+- **Low battery with the lid closed puts the Mac to sleep at once.** "Stay awake with the lid closed" turned itself off below
+  10 %, but macOS only acts on the lid when it closes, so a Mac that was already closed kept running until the battery was
+  flat. Now the hub sends the notification and puts it to sleep a few seconds later. With the lid open, or on a charger,
+  nothing changes.
+- The "can I shut down" verdict could stay on "busy" for a while after a plugin had already said it was done, if its state
+  changed and changed back within a quarter of a second.
+
 ## 0.1.24 — 2026-12-31
 
 ### Added

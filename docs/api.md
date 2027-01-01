@@ -1187,7 +1187,12 @@ charge, nothing trips — but a source or a charge that cannot be read while the
 watching: one journal `warning` per run of such reads. A read that fails is "unknown", never "off": a failed read of
 the lid or of the flag keeps the last answer (a lid that could not be read at start is asked again every 60 s). After
 the guard switches the flag off, the trip is reported when the command succeeded and the flag does not read as on; a
-flag that cannot be read back then is not a failure. It never turns the flag back on. The 10 % is fixed: there is no setting, no route and no
+flag that cannot be read back then is not a failure. It never turns the flag back on.
+Clearing the flag does not put a Mac with an already closed lid to sleep (macOS acts on the lid when it closes), so 5 s
+after the trip — the notification leaves first — the daemon looks again and, with the lid closed
+(`AppleClamshellState`), still on the battery, below the threshold and with the flag off, runs `pmset sleepnow` (no root)
+and writes `awake-slept`. An open lid, a charger or the switch turned on again cancel it; an unreadable state or a failed
+command is tried again every 60 s with one journal `warning`. The 10 % is fixed: there is no setting, no route and no
 `config.json` key for it, and an `awakeBatteryThreshold` key left in `settings.json` by an earlier build is ignored.
 Turning the switch on while already below 10 % on the battery is answered with `200` and `on: false` — the guard returned it at once. A flag that is already on when the
 daemon starts is guarded the same way. While the flag is off the daemon looks every 5 min (a flag set outside the hub,
@@ -1508,7 +1513,7 @@ button over the socket — `action`, `action-denied`, `action-confirm-requested`
 found for the peer) next to `peer: cli`; event subscriptions — `subscribe-dropped {plugin, dropped}` (over 600 messages a
 minute); non-Claude agent sessions — `agent-session {plugin, sessionId, pid, agent}` (registered or moved),
 `agent-session-gone {plugin, sessionId, pid}` (its process ended); awake — `awake-set {on, peer, pid}`,
-`awake-low-battery {charge, threshold}`, `awake-failed {on, reason, code, granted, refused?, stop?}` ("Awake" above).
+`awake-low-battery {charge, threshold}`, `awake-slept {charge}`, `awake-failed {on, reason, code, granted, refused?, stop?}` ("Awake" above).
 Metadata only (see [`extension-points.md`](extension-points.md), `journal.write`).
 
 ## Other files in the state directory

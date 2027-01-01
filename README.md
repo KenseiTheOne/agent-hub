@@ -27,7 +27,7 @@ read by the built-in `agents`, `quota` and `spend` plugins, and three throwaway 
   narrow sudoers rule (`/etc/sudoers.d/agenthub-sleep` — exactly `pmset -a disablesleep 0` and `1` for your account,
   nothing else), installed once with your password by `agenthub setup`, the installer or `agenthub awake grant`.
   Without the rule the switch is unavailable. On the battery the hub watches the charge and returns sleep below
-  10 %, with a notification; it never turns the switch back on by itself. Quitting the
+  10 %, with a notification, and puts the Mac to sleep at once if the lid is closed; it never turns the switch back on by itself. Quitting the
   hub returns sleep too (so does the daemon exiting because launch at login is off); an update or a restart does not
   touch it. Macs without a lid do not have the switch.
 - **Built-in plugins** that ship with the app: Claude Code sessions (`claude-sessions`), background workflow runs

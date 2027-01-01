@@ -17,7 +17,7 @@ import {
   interpreterFor,
   openCommand,
   parseBattery,
-  parseHasLid,
+  parseHasLid, parseLidClosed,
   parseSleepDisabled,
   stateDir,
   terminateCommand,
@@ -161,6 +161,11 @@ test("awake: the flag, the battery and the lid are read from pmset and ioreg out
   assert.deepEqual(parseBattery(""), { onBattery: null, charge: null });
 
   assert.equal(parseHasLid(IOREG_LID), true);
+  assert.equal(parseLidClosed(IOREG_LID), false);
+  assert.equal(parseLidClosed(IOREG_LID.replace('ClamshellState" = No', 'ClamshellState" = Yes')), true);
+  // CausesSleep = Yes is another key: it does not say the lid is closed
+  assert.equal(parseLidClosed(IOREG_LID.replace(/^.*AppleClamshellState.*\n/m, "")), null);
+  assert.equal(parseLidClosed(""), null);
   assert.equal(parseHasLid(""), false, "a desktop Mac prints nothing");
   assert.equal(parseHasLid(IOREG_LID.replace(/^.*AppleClamshellState.*\n/m, "")), false);
 });
@@ -171,6 +176,8 @@ test("awake: the commands — two exact pmset calls through sudo -n, nothing off
   assert.deepEqual(c.battery, ["/usr/bin/pmset", "-g", "batt"]);
   assert.deepEqual(c.set(true), ["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", "1"]);
   assert.deepEqual(c.set(false), ["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", "0"]);
+  // sleeping needs no root: no sudo, and the sudoers rule stays two commands
+  assert.deepEqual(c.sleep, ["/usr/bin/pmset", "sleepnow"]);
   // -k: a live sudo timestamp must not answer for the rule
   assert.deepEqual(c.granted, ["/usr/bin/sudo", "-n", "-k", "-l", "/usr/bin/pmset", "-a", "disablesleep", "1"]);
   assert.equal(awakeCommands({ platform: "win32" }), null);
@@ -216,6 +223,28 @@ test("awake: visudo accepts the rule text and rejects a broken file (no root nee
   }
 });
 
+test("awake: the sleep command — a refusal is in its output, a timeout is the Mac already asleep; the lid is read every time", async () => {
+  let out = { code: 0, stdout: "Sleeping now...\n", stderr: "" };
+  const calls = [];
+  const runner = async (argv) => (calls.push(argv.join(" ")), out);
+  const ctl = awakeControl({ platform: "darwin", runner });
+  assert.equal((await ctl.sleepNow()).ok, true);
+  assert.deepEqual(calls, ["/usr/bin/pmset sleepnow"]);
+  out = { code: 0, stdout: "Unable to sleep system: error 0xe00002c1\n", stderr: "" };
+  assert.equal((await ctl.sleepNow()).ok, false);
+  out = { code: 1, stdout: "", stderr: "" };
+  assert.equal((await ctl.sleepNow()).ok, false);
+  out = { code: -1, stdout: "", stderr: "", timedOut: true };
+  assert.equal((await ctl.sleepNow()).ok, true);
+
+  out = { code: 0, stdout: IOREG_LID, stderr: "" };
+  assert.equal(await ctl.lidClosed(), false);
+  out = { ...out, stdout: IOREG_LID.replace('ClamshellState" = No', 'ClamshellState" = Yes') };
+  assert.equal(await ctl.lidClosed(), true);
+  out = { code: 1, stdout: "", stderr: "" };
+  assert.equal(await ctl.lidClosed(), null);
+});
+
 test("awake: a test directory runs no system command — the double file, or nothing; the real commands only when asked", async () => {
   const calls = [];
   const runner = async (argv) => {
@@ -230,6 +259,8 @@ test("awake: a test directory runs no system command — the double file, or not
   assert.equal(await off.granted(), false);
   assert.deepEqual(await off.battery(), { onBattery: null, charge: null });
   assert.deepEqual(await off.set(true), { ok: false, skipped: "test-mode" });
+  assert.equal(await off.lidClosed(), null);
+  assert.deepEqual(await off.sleepNow(), { ok: false, skipped: "test-mode" });
   assert.deepEqual(calls, []);
 
   // the double: read and written instead of the commands

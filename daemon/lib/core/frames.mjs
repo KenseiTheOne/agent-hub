@@ -46,7 +46,12 @@ export class CoreFrames {
     const st = this.plugins.get(id);
     if (!st) return;
     const sig = sha(JSON.stringify({ ...st, lastRunAt: null, durationMs: null }));
-    if (st._sig === sig) return;
+    if (st._sig === sig) {
+      // The state went away and came back between two broadcasts: there is nothing to tell the clients, but a service that
+      // computed something from the state in between has to look again. Internal (not SSE).
+      this.bus.emit("plugin.settled", { type: "plugin.settled", plugin: id });
+      return;
+    }
     Object.defineProperty(st, "_sig", { value: sig, enumerable: false, writable: true, configurable: true });
     this.emitAt.set(id, Date.now());
     this.snappy.delete(id);

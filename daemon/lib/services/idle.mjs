@@ -117,6 +117,8 @@ export async function start(ctx) {
   // services after this one (plugins) publish their facts later: recompute once all have started
   const onStarted = () => st.schedule();
   ctx.on("services.started", onStarted);
+  // a plugin's state changed and changed back before it was broadcast: no `plugin` event, but the verdict may be from between
+  ctx.on("plugin.settled", onStarted);
   byFacts.set(ctx.facts, st);
   // /state.idle — whether the computer can be shut down (lib/idle.mjs): {verdict, items, checked, since}
   ctx.provideState("idle", () => byFacts.get(ctx.facts)?.state() ?? null);
@@ -125,6 +127,7 @@ export async function start(ctx) {
     off: () => {
       ctx.off("event", onEvent);
       ctx.off("services.started", onStarted);
+      ctx.off("plugin.settled", onStarted);
     },
   });
   st.refresh({ emit: false });

@@ -337,6 +337,8 @@ export function awakeCommands({ platform = PLATFORM } = {}) {
     // file exists (awakeControl.granted).
     granted: [SUDO, "-n", "-k", "-l", ...disableSleep(true)],
     set: (on) => [SUDO, "-n", ...disableSleep(on)],
+    // Sleep now. No root and no sudoers rule: the logged-in user may put the Mac to sleep.
+    sleep: [PMSET, "sleepnow"],
   };
 }
 
@@ -360,6 +362,12 @@ export function parseBattery(text) {
 // `ioreg -r -k AppleClamshellState -d 1` → whether this Mac has a lid: only a laptop's power root domain has the key.
 export function parseHasLid(text) {
   return /"AppleClamshellState"\s*=/.test(String(text ?? ""));
+}
+
+// The same output → whether the lid is closed right now: true | false; null — no such key.
+export function parseLidClosed(text) {
+  const m = /"AppleClamshellState"\s*=\s*(Yes|No)\b/.exec(String(text ?? ""));
+  return m ? m[1] === "Yes" : null;
 }
 
 // The sudoers rule file. One fixed name: the flag is machine-wide, and the rule belongs to whoever installed the hub.
@@ -609,6 +617,8 @@ export function appControl({ platform = PLATFORM, testMode = false, test = {}, r
 // in a test directory — for a check on a stand.
 // More fields of the double, for the cases a healthy machine does not show: refuse: true — sudo refuses the switch
 // although the rule looks granted; fail: true — the command itself fails; blind: true — the flag cannot be read;
+// closed: true | false — the lid is closed (absent — cannot be read); noSleep: true — the sleep command fails; slept — how
+// many times the double was put to sleep;
 // lid: null — the lid cannot be read; inert: true — a rule installed by `agenthub awake grant` does not work.
 //
 // ruleFile — the sudoers rule file: `granted` is never true without it, and no sudo is run to find that out. By default
@@ -660,6 +670,32 @@ export function awakeControl({ platform = PLATFORM, testMode = false, testFile =
       if (r.code !== 0) return null;
       lid = parseHasLid(r.stdout);
       return lid;
+    },
+    // Is the lid closed right now → true | false; null — could not be read. Never cached, unlike lid().
+    async lidClosed() {
+      if (double) {
+        const d = readDouble();
+        return typeof d.closed === "boolean" ? d.closed : null;
+      }
+      if (!cmds) return null;
+      const r = await runner(cmds.lid, 5000);
+      return r.code === 0 ? parseLidClosed(r.stdout) : null;
+    },
+    // Put the Mac to sleep now → { ok, code? }. pmset reports a refusal in its output, so the exit code alone is not
+    // enough. A timeout is not a failure: the Mac may have gone to sleep while the command was still running.
+    async sleepNow() {
+      if (double) {
+        const d = readDouble();
+        if (d.noSleep === true) return { ok: false, code: 1 };
+        const tmp = `${double}.tmp-${process.pid}`;
+        writeFileSync(tmp, JSON.stringify({ ...d, slept: (d.slept ?? 0) + 1 }));
+        renameSync(tmp, double);
+        return { ok: true, code: 0 };
+      }
+      if (!cmds) return { ok: false, skipped: "test-mode" };
+      const r = await runner(cmds.sleep, 10_000);
+      const refused = /unable to sleep|not privileged|must be run as root/i.test(`${r.stdout ?? ""}\n${r.stderr ?? ""}`);
+      return { ok: !refused && (r.code === 0 || Boolean(r.timedOut)), code: r.code };
     },
     // the system flag → true | false; null — could not be read
     async flag({ timeoutMs = 5000 } = {}) {

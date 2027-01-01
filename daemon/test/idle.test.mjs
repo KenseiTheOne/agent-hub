@@ -496,6 +496,32 @@ test("service: /state.idle and the idle.verdict event on change; a hub pause doe
   }
 });
 
+test("service: a plugin's state that went away and came back between two broadcasts — the verdict follows, although no plugin event is sent", async () => {
+  const h = await idleHub({ who: "app" });
+  try {
+    await waitFor(() => h.core.snapshot().idle?.verdict === "quiet-needs-on");
+    // a wide gap, so that a slow machine still fits both changes into it
+    h.core.config.plugins.emitMinIntervalMs = 2000;
+    const quiet = 'Прогоны готовы | status=ok needsOn="Прогон в 04:30"';
+    h.core.applyFrame("batch", quiet);
+    h.core.emitPlugin("batch", { now: true });
+    let sent = 0;
+    h.core.on("plugin", (ev) => {
+      if (ev.plugin.id === "batch") sent++;
+    });
+    h.core.applyFrame("batch", 'Прогон идёт | status=ok activity="Прогон идёт с 01:30"');
+    // anything else happening in the hub makes the verdict be computed in between
+    h.core.emit({ type: "test.tick" });
+    await waitFor(() => h.core.snapshot().idle.verdict === "busy");
+    assert.equal(sent, 0, "the change is still waiting for its broadcast");
+    h.core.applyFrame("batch", quiet);
+    await waitFor(() => h.core.snapshot().idle.verdict === "quiet-needs-on");
+    assert.equal(sent, 0);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("service: a Claude Code session is working and waiting for an answer — from the core's session registry", async () => {
   const h = await idleHub({ who: "app" });
   try {

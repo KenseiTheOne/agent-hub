@@ -1100,6 +1100,10 @@ extension JournalEntry {
             // the battery guard: the daemon brought sleep back by itself
             guard let charge = fields["charge"]?.intValue else { return tr("Мало заряда — сон возвращён", "Low battery — sleep is back") }
             return tr("Заряд \(charge)% — сон возвращён", "Battery at \(charge)% — sleep is back")
+        case "awake-slept":
+            // the second half of the guard: the lid was already closed, so the daemon put the computer to sleep
+            guard let charge = fields["charge"]?.intValue else { return tr("Мало заряда, крышка закрыта — компьютер усыплён", "Low battery, lid closed — put to sleep") }
+            return tr("Заряд \(charge)%, крышка закрыта — компьютер усыплён", "Battery at \(charge)%, lid closed — put to sleep")
         case "awake-failed":
             // the system flag stayed as it was; `reason` — what the hub was doing: a switch, the battery guard, quitting
             let base: String

@@ -236,6 +236,8 @@ private let fullJSON = #"{"supported":true,"granted":true,"on":true,"onBattery":
         #expect(entry(["type": .string("awake-failed"), "on": .bool(false), "reason": .string("quit"), "granted": .bool(false)]).typeLabel
             == "Couldn't bring sleep back on quit: the hub has no rights")
         #expect(entry(["type": .string("awake-failed"), "on": .bool(false), "reason": .string("low-battery")]).typeLabel == "Low battery, but sleep couldn't be brought back")
+        #expect(entry(["type": .string("awake-slept"), "charge": .number(9)]).typeLabel == "Battery at 9%, lid closed — put to sleep")
+        #expect(entry(["type": .string("awake-slept")]).typeLabel == "Low battery, lid closed — put to sleep")
         #expect(AwakeText.help(threshold: 10).contains("drops below 10%") && AwakeText.about(threshold: 10).contains("drops below 10%"))
         #expect(!AwakeText.about(threshold: 10).lowercased().contains("threshold") && !AwakeText.about(threshold: 10).contains("change"))
     }

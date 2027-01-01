@@ -210,6 +210,80 @@ test("awake: on the battery below the threshold the hub returns sleep — journa
   }
 });
 
+// closed: the lid when the guard trips; during — what happens in the pause before the sleep.
+async function tripped(double, { graceMs = 200, during = null } = {}) {
+  const h = await hub({ double: { flag: true, onBattery: true, charge: 9, ...double }, cfg: { sleepGraceMs: graceMs } });
+  await waitFor(() => h.journal("awake-low-battery").length === 1, { label: "the guard tripped" });
+  if (during) h.patch(during);
+  return h;
+}
+
+test("awake: the lid is already closed when the guard trips — the notification first, then the Mac is put to sleep, once", { skip }, async () => {
+  const h = await tripped({ closed: true });
+  try {
+    assert.equal(h.events("awake.low-battery").length, 1);
+    assert.equal(h.read().slept, undefined, "the notification gets its time");
+    await waitFor(() => h.read().slept === 1, { label: "put to sleep" });
+    await waitFor(() => h.journal("awake-slept").length === 1);
+    assert.equal(h.journal("awake-slept")[0].charge, 9);
+    assert.equal(h.read().flag, false);
+    // woken up later with the lid still closed: macOS decides then, the hub does not fight it
+    await sleep(400);
+    assert.equal(h.read().slept, 1);
+  } finally {
+    await h.end();
+  }
+});
+
+test("awake: the guard puts nothing to sleep with the lid open, on a charger, or when the human changed something in the pause", { skip }, async () => {
+  const cases = [
+    ["the lid is open", { closed: false }, null],
+    ["opened in the pause", { closed: true }, { closed: false }],
+    ["plugged in in the pause", { closed: true }, { onBattery: false }],
+    ["charged in the pause", { closed: true }, { charge: 40 }],
+    ["switched on again in the pause, charged", { closed: true }, { flag: true, charge: 40 }],
+  ];
+  for (const [name, double, during] of cases) {
+    const h = await tripped(double, { during, graceMs: 800 });
+    try {
+      await sleep(1300);
+      assert.equal(h.read().slept, undefined, name);
+      assert.deepEqual([h.journal("awake-slept"), h.journal("warning")], [[], []], name);
+    } finally {
+      await h.end();
+    }
+  }
+  // turned off by a human with the lid closed (over ssh, say): only the guard puts the Mac to sleep
+  const h = await hub({ double: { flag: true, onBattery: true, charge: 50, closed: true }, cfg: { sleepGraceMs: 30 } });
+  try {
+    assert.equal((await req(h.sock, "POST", "/awake", { on: false })).status, 200);
+    await sleep(300);
+    assert.equal(h.read().slept, undefined);
+  } finally {
+    await h.end();
+  }
+});
+
+test("awake: the sleep command failed or the lid cannot be read — one journal warning, and it is tried again", { skip }, async () => {
+  for (const [double, fixed, why] of [
+    [{ closed: true, noSleep: true }, { noSleep: false }, /the sleep command failed/],
+    [{}, { closed: true }, /cannot be read/],
+  ]) {
+    const h = await tripped(double, { graceMs: 30 });
+    try {
+      await waitFor(() => h.journal("warning").length === 1);
+      assert.match(h.journal("warning")[0].detail, why);
+      await sleep(POLL * 6);
+      assert.equal(h.journal("warning").length, 1, "one line per run of failures");
+      assert.equal(h.read().slept, undefined);
+      h.patch(fixed);
+      await waitFor(() => h.read().slept === 1, { label: "tried again" });
+    } finally {
+      await h.end();
+    }
+  }
+});
+
 test("awake: on the charger the threshold does not act; unplugged below it — sleep returns at the next check", { skip }, async () => {
   const h = await hub({ double: { onBattery: false, charge: 5 } });
   try {

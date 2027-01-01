@@ -135,9 +135,11 @@ exit 0
 // ---------- 80: processes of a plugin that is being stopped ----------
 
 // A streamable plugin that calls the hub when it is told it is stopping (restart or update); its files are named by its pid.
+// It ignores SIGTERM: the 200 ms before it are too short for two calls on a busy machine, and the second up to SIGKILL is not.
 const stopper = (sock, out) => `#!/bin/sh
 # <agenthub.title>Stop</agenthub.title>
 # <agenthub.type>streamable</agenthub.type>
+trap '' TERM
 S="${sock}"
 O="${out}.$$"
 echo "Stop | status=ok"

@@ -143,8 +143,8 @@ public enum AwakeText {
 
     /// The card in Settings: what the mode does and where it is switched. Nothing to set there.
     public static func about(threshold: Int) -> String {
-        tr("Пока режим включён, компьютер не засыпает с закрытой крышкой. На батарее хаб следит за зарядом и, когда он упадёт ниже \(threshold)%, сам возвращает обычный сон, чтобы батарея не села. Включается в окне хаба у значка в строке меню и в панели.",
-           "While it's on, the computer doesn't sleep with the lid closed. On battery the hub watches the charge and brings normal sleep back once it drops below \(threshold)%, so the battery doesn't run flat. Turn it on in the hub's menu bar window or in the panel.")
+        tr("Пока режим включён, компьютер не засыпает с закрытой крышкой. На батарее хаб следит за зарядом и, когда он упадёт ниже \(threshold)%, сам возвращает обычный сон, а если крышка закрыта — сразу усыпляет компьютер, чтобы батарея не села. Включается в окне хаба у значка в строке меню и в панели.",
+           "While it's on, the computer doesn't sleep with the lid closed. On battery the hub watches the charge and brings normal sleep back once it drops below \(threshold)% — and if the lid is closed, puts the computer to sleep right away — so the battery doesn't run flat. Turn it on in the hub's menu bar window or in the panel.")
     }
 
     /// The line added to the menu bar icon's tooltip while the flag is on.

@@ -11,6 +11,9 @@
 // The guard: while the flag is on, the service looks at the power source and the charge every minute; on the battery and
 // below the threshold (BATTERY_THRESHOLD — one fixed value, not a setting) it turns the flag off, writes awake-low-battery to the
 // journal and emits awake.low-battery (the push service turns it into a notification). It never turns the flag back on.
+// Clearing the flag only allows sleep, it does not start it: macOS acts on the lid when it closes, so a Mac whose lid is
+// already closed would keep running until the battery is flat. So with the lid closed the guard also puts the Mac to
+// sleep, SLEEP_GRACE_MS later — the notification has to leave first.
 // While the flag is off — a rare check, to notice a flag set outside the hub and a rule that was granted or removed.
 // What cannot be read is "unknown", never "off": a failed read of the lid or of the flag keeps the last answer, and a
 // power source or a charge that cannot be read while the flag is on is one journal warning per run of such reads — the
@@ -33,7 +36,7 @@
 //
 // A test directory runs no system commands: the double AGENTHUB_TEST_AWAKE_FILE, or nothing (supported: false).
 // services.awake.enabled = false — no service, no /state.awake section. services.awake.pollMs / idlePollMs — the two
-// check intervals (60 s and 5 min).
+// check intervals (60 s and 5 min); services.awake.sleepGraceMs — the pause before the guard puts the Mac to sleep (5 s).
 
 import { join } from "node:path";
 import { AWAKE_SUDOERS, awakeControl } from "../platform.mjs";
@@ -50,6 +53,8 @@ const POLL_MS = 60_000;
 const IDLE_POLL_MS = 5 * 60_000;
 // While the flag is on the rights are re-checked this often, not on every poll: each check is a sudo run.
 const RIGHTS_MS = 5 * 60_000;
+// Between the guard returning sleep and putting a closed Mac to sleep: time for the notification to reach the phone.
+const SLEEP_GRACE_MS = 5000;
 // The quit path, ms: how long to wait for a check in flight, for one read of the flag, for the switch.
 const QUIT = Object.freeze({ queue: 1000, read: 1000, set: 1500 });
 const delay = (ms) =>
@@ -66,12 +71,15 @@ class Awake {
     const cfg = ctx.config.services?.awake || {};
     this.pollMs = interval(cfg.pollMs, POLL_MS);
     this.idlePollMs = interval(cfg.idlePollMs, IDLE_POLL_MS);
+    this.sleepGraceMs = interval(cfg.sleepGraceMs, SLEEP_GRACE_MS);
     this.cur = { supported: false, granted: false, on: false, onBattery: null, charge: null };
     this.sig = null;
     // the lid as last read: null — never read yet
     this.hasLid = null;
     this.rightsAt = 0;
     this.timer = null;
+    this.sleepTimer = null;
+    this.sleepFailed = false;
     this.stopped = false;
     // reads and switches go one at a time: a poll must not land between a switch and the read that confirms it
     this.queue = Promise.resolve();
@@ -159,6 +167,43 @@ class Awake {
     this.guardFailed = false;
     this.ctx.journal.write({ type: "awake-low-battery", charge, threshold });
     this.ctx.emit({ type: "awake.low-battery", charge, threshold });
+    this.sleepFailed = false;
+    this.sleepIn(this.sleepGraceMs);
+  }
+
+  sleepIn(ms) {
+    if (this.sleepTimer) clearTimeout(this.sleepTimer);
+    this.sleepTimer = setTimeout(() => {
+      this.sleepTimer = null;
+      this.sleepClosed();
+    }, ms);
+    this.sleepTimer.unref?.();
+  }
+
+  // The second half of the guard: the lid is already closed, so nothing but this starts the sleep. Everything is read
+  // again — in the meantime a human may have opened the lid, plugged the charger in or turned the switch back on, and
+  // then there is nothing to do (an open lid that closes later puts the Mac to sleep by itself). What cannot be read and
+  // a command that failed are tried again every pollMs, with one journal line.
+  sleepClosed() {
+    return this.serial(async () => {
+      if (this.stopped || this.quitting) return;
+      const [closed, flag, battery] = await Promise.all([this.ctl.lidClosed(), this.ctl.flag(), this.ctl.battery()]);
+      if (this.stopped || this.quitting) return;
+      const { onBattery, charge } = battery;
+      if (closed === false || flag === true || onBattery === false || (Number.isInteger(charge) && charge >= BATTERY_THRESHOLD)) return;
+      const known = closed === true && flag === false && onBattery === true;
+      const r = known ? await this.ctl.sleepNow() : { ok: false };
+      if (r.ok) {
+        this.ctx.journal.write({ type: "awake-slept", charge });
+        return;
+      }
+      if (!this.sleepFailed) {
+        const why = known ? `the sleep command failed (code ${r.code ?? "none"})` : "the lid, the flag or the power source cannot be read";
+        this.ctx.journal.write({ type: "warning", detail: `awake: low battery, but the Mac was not put to sleep — ${why}; trying again` });
+      }
+      this.sleepFailed = true;
+      if (!this.stopped) this.sleepIn(this.pollMs);
+    }).catch((e) => this.ctx.journal.write({ type: "warning", detail: `awake: ${String(e?.message || e).slice(0, 160)}` }));
   }
 
   // One check: read, guard, plan the next one. guard: false — only look (the first look at start).
@@ -285,6 +330,7 @@ export async function stop(ctx) {
     await inst.svc.quitting;
     inst.svc.stopped = true;
     if (inst.svc.timer) clearTimeout(inst.svc.timer);
+    if (inst.svc.sleepTimer) clearTimeout(inst.svc.sleepTimer);
     inst.off();
     if (byFacts.get(c.facts) === inst.svc) byFacts.delete(c.facts);
     running.delete(c);
